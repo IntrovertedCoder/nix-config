@@ -3,6 +3,7 @@
     imports = [
       inputs.home-manager.nixosModules.home-manager
       self.nixosModules.vesktop
+      self.nixosModules.signal
     ];
     environment.systemPackages = with pkgs; [
     ];
