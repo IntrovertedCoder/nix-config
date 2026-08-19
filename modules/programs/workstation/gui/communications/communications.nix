@@ -4,6 +4,7 @@
       inputs.home-manager.nixosModules.home-manager
       self.nixosModules.vesktop
       self.nixosModules.signal
+      self.nixosModules.zoom
     ];
     environment.systemPackages = with pkgs; [
     ];
