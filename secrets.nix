@@ -22,6 +22,7 @@ in
   "secrets/discord-webhook.age".publicKeys = [ shot vmtest ] ++ clusterKeys;
   "secrets/discord-urgent-webhook.age".publicKeys = [ shot vmtest ] ++ clusterKeys;
   "secrets/healthchecks-ping-url.age".publicKeys = [ vmtest ];
+  "secrets/cluster-healthchecks-ping-key.age".publicKeys = [ shot ] ++ clusterKeys;
 
   # Tailscale OAuth client secret (auth keys: write, tag:cluster only) -- lets
   # a freshly installed node join the tailnet on its own. See
