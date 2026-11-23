@@ -45,7 +45,8 @@
     name = "cluster-agent";
     runtimeInputs = with pkgs; [
       coreutils gnugrep gawk gnused jq util-linux procps iproute2 iputils curl
-      dnsutils                                   # host, for net-check
+      dnsutils                                   # dig, for net-check (`host` isn't
+                                                 # in it: it's bind's `host` output)
       ceph                                       # ceph, rbd
       config.virtualisation.incus.clientPackage  # incus
       frr                                        # vtysh
@@ -192,7 +193,7 @@
           own=${(import ./_lan.nix).segments.trusted.v4}.${toString (config.var.cluster.host.id + 1)}  # router.nix's routerIp
           svc6=${(import ./_lan.nix).services.v6}::1
           for dns in "$own this node's router" "$GATEWAY the gateway"; do
-            if host -W 3 -t A one.one.one.one "''${dns%% *}" 2>/dev/null | grep -q 'has address'; then
+            if dig +time=3 +tries=2 +short A one.one.one.one "@''${dns%% *}" 2>/dev/null | grep -qE '^[0-9.]+$'; then
               echo "ok    DNS: ''${dns#* } (''${dns%% *}) resolves one.one.one.one"
             else echo "FAIL  DNS: ''${dns#* } (''${dns%% *}) doesn't resolve one.one.one.one"; fi
           done
