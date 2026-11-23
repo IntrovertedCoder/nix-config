@@ -169,6 +169,20 @@
             mask <<<"$l" | grep -qxF -f <(mask < "$1") || echo "$l"
           done <<<"$now"
         }
+        # The "before": only what fails twice, 30 s apart. A blip caught by a
+        # single run (DNS timing out while every node builds) would otherwise
+        # count as failing already, and hide that check breaking for real
+        # after the update. Blips after the update get the 10 min of retries.
+        steady_fails() {
+          local l first
+          first=$(selftest_fails)
+          [ -n "$first" ] || return 0
+          sleep 30
+          while IFS= read -r l; do
+            [ -n "$l" ] || continue
+            if mask <<<"$l" | grep -qxF -f <(mask <<<"$first"); then echo "$l"; fi
+          done <<<"$(selftest_fails)"
+        }
 
         unlock() {
           local cookie locker
@@ -333,7 +347,7 @@
             unlock; set_status failed "$rev"; problem "the cluster isn't healthy -- not updating"; exit 1
           fi
           echo "== $rev: the selftest, before"
-          selftest_fails > "$D/selftest-before"
+          steady_fails > "$D/selftest-before"
           if [ -s "$D/selftest-before" ]; then
             echo "failing already (only new failures stop the update):"; cat "$D/selftest-before"
           else echo "every check passes"; fi
