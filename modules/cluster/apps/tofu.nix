@@ -104,7 +104,19 @@
           exit 1
         fi
 
-        [ -d .terraform ] || tofu init -input=false >/dev/null
+        # The provider is pinned by flake.lock, not by OpenTofu's lock file:
+        # .terraform/ and .terraform.lock.hcl only record this runner's build
+        # of it (a symlink into its store path, that build's checksum). A
+        # nixpkgs bump rebuilds it -- same version, new path, new checksum --
+        # and the old path gets garbage-collected: "no package ... cached in
+        # .terraform/providers", then init's "doesn't match any of the
+        # checksums". So both start over whenever the runner's OpenTofu isn't
+        # the one that made them.
+        if [ "$(cat .terraform/nix-tofu 2>/dev/null)" != ${tofu} ]; then
+          rm -rf .terraform .terraform.lock.hcl
+          tofu init -input=false >/dev/null
+          echo ${tofu} > .terraform/nix-tofu
+        fi
 
         # The Incus provider force-stops an instance before it deletes it: a
         # power-off for a VM, a kill for a container. So every replacement of
