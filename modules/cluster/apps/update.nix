@@ -1,12 +1,12 @@
 { ... }: {
-  perSystem = { pkgs, lib, self', ... }: let
+  perSystem = { pkgs, lib, ... }: let
     cluster = import ./_lib.nix { inherit pkgs lib; };
   in lib.mkIf pkgs.stdenv.isLinux {
     packages.elements-update = cluster.mkApp {
       name = "elements-update";
-      runtimeInputs = [ pkgs.git pkgs.gnutar ];
+      runtimeInputs = [ pkgs.git pkgs.gnutar pkgs.jq ];
       text = /* bash */ ''
-        # Update the whole cluster now: the nodes and the controller. It starts
+        # Update the whole cluster now: the nodes, then the instances. It starts
         # the same run as the weekly timer (cluster-update, modules/cluster/
         # update.nix) on every node -- they fetch GitHub's main, take their
         # systems from vmtest's cache and reboot one at a time -- and follows
@@ -40,19 +40,21 @@
             || echo "note: uncommitted changes aren't part of this update (only main's commits are)"
           echo "== building main ($(git rev-parse --short main)) here"
           flake="git+file://$PWD?rev=$(git rev-parse main)"
-          # The instances' images (_instances.nix), as the last node will
-          # want them: from main's table, not this working tree's.
+          # The systems of instances that the cache builds (build = "cache" in
+          # main's _instances.nix), as the last node will want them; "self"
+          # ones build their own from the bundle's checkout.
           mkdir "$_TMP/main" && git archive main | tar -x -C "$_TMP/main"
-          prepared=$(FLAKE=$flake ${lib.getExe self'.packages.elements-tofu-prepare} "$_TMP/main" "$_TMP/tofu")
-          images=(); [ -z "$prepared" ] || mapfile -t images <<<"$prepared"
+          table=$(nix eval --json --impure --expr "import $_TMP/main/modules/cluster/_instances.nix")
+          insts=()
+          for sys in $(jq -r '.[] | select(.update == "auto" and .build == "cache") | .system' <<<"$table"); do
+            insts+=("$(nix build --no-link --print-out-paths "$flake#nixosConfigurations.$sys.config.system.build.toplevel")")
+          done
           git bundle create -q "$_TMP/main.bundle" main
           for n in "''${NODES[@]}"; do
             nm=$(name "$n")
             sys=$(nix build --no-link --print-out-paths "$flake#nixosConfigurations.$nm.config.system.build.toplevel")
-            # (nix copy only sends what the node lacks: the console's 1.5 GB
-            # image goes once per new image, not every run.)
-            echo "== $nm: copying its system, the instances' images and the bundle"
-            NIX_SSHOPTS="''${SSH_OPTS[*]}" nix copy --no-check-sigs --to "ssh-ng://root@$(ip "$n")" "$sys" "''${images[@]}"
+            echo "== $nm: copying its system, the cache-built instances' and the bundle"
+            NIX_SSHOPTS="''${SSH_OPTS[*]}" nix copy --no-check-sigs --to "ssh-ng://root@$(ip "$n")" "$sys" "''${insts[@]}"
             on "$n" "mkdir -p $D && cat > $D/local.bundle && echo $D/local.bundle > $D/source" < "$_TMP/main.bundle"
           done
         fi
@@ -89,8 +91,8 @@
           sleep 15
         done
 
-        # The controller comes after the last node; wait for the runs to end.
-        echo "== every node is through; waiting for the controller step"
+        # The instances come after the last node; wait for the runs to end.
+        echo "== every node is through; waiting for the instances and the OpenTofu check"
         for n in "''${NODES[@]}"; do
           # A oneshot that's still running is "activating", not "active".
           until on "$n" '! systemctl show -p ActiveState --value cluster-update cluster-update-resume | grep -qE "^(active|activating|deactivating)$"' 2>/dev/null; do
@@ -102,9 +104,9 @@
         for n in "''${NODES[@]}"; do
           echo "--- $(name "$n")"
           on "$n" "journalctl -u cluster-update -u cluster-update-resume --since @$start --no-pager -o cat \
-                   | grep -E '^(this run|already running|updated to|controller|no system|still waiting|no turn|the cluster|didn.t boot|not healthy)'" || true
+                   | grep -E '^(this run|already running|updated to|instances:|tofu:|no system|still waiting|no turn|the cluster|didn.t boot|not healthy)'" || true
           on "$n" "test ! -e $D/failed" || rc=1
-          # A refused or failed controller plan, a skipped node... (update.nix)
+          # A failed instance update or plan, a skipped node... (update.nix)
           if p=$(on "$n" "cat /var/lib/cluster-update-status/problem 2>/dev/null") && [ -n "$p" ]; then
             echo "  NEEDS YOU: $p"; rc=1
           fi

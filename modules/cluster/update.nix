@@ -13,8 +13,9 @@
   #   cluster-update run          what the timer starts
   #   cluster-update status       each node's state this cycle, and the lock
   #   cluster-update release      after a failed node is fixed: let the others go
-  #   cluster-update controller   only the controller step, for the checkout
-  #                               the last run fetched (after fixing a refused plan)
+  #   cluster-update instances    only the last steps (the instances, the
+  #                               OpenTofu drift check), for the checkout the
+  #                               last run fetched
   #
   # One cycle, per node:
   # - Fetch main; build this node's system from the cache only (retrying
@@ -32,9 +33,10 @@
   #   Healthy means Ceph and Incus, and then `cluster selftest` (every
   #   node's network, each instance's services) with no failure that
   #   wasn't there before this node started.
-  # - The last node to finish updates the controller, the UniFi OS console
-  #   (OpenTofu: a new image, a replaced instance), but only when the plan
-  #   does nothing else; anything more is left for you.
+  # - The last node to finish updates the instances in _instances.nix in
+  #   place (each: its new system installed, one clean restart, rolled back
+  #   if its checks fail), then runs an OpenTofu plan of the checkout: only
+  #   reported, never applied (`nix run .#tofu -- apply` is yours).
   #
   # Each node's state is an object in Ceph (pool `important`, namespace
   # `update`): status.<node> = "<unix time> <state> <rev>".
@@ -53,6 +55,12 @@
       ((import ../../secrets.nix).${secret}.publicKeys or []);
     webhookShared = sharedWith "secrets/discord-webhook.age";
     urgentShared = sharedWith "secrets/discord-urgent-webhook.age";
+    # The instances the update brings current after the nodes (_instances.nix):
+    # "<name> <system> <build> <build memory>" each
+    table = import ./_instances.nix;
+    autoInstances = lib.mapAttrsToList (n: i: "${n} ${i.system} ${i.build} ${i.buildMemory or "1536M"}")
+      (lib.filterAttrs (_: i: i.update == "auto") table);
+    manualInstances = lib.attrNames (lib.filterAttrs (_: i: i.update != "auto") table);
 
     clusterUpdate = pkgs.writeShellApplication {
       name = "cluster-update";
@@ -76,7 +84,7 @@
 
         # Discord, once the webhook secrets are shared with the nodes
         # (secrets.nix): every problem as it happens (`discord --urgent`, the
-        # action-required channel), and one summary per update (controller(),
+        # action-required channel), and one summary per update (last_steps(),
         # the updates channel). Never fails the run.
         discord() {
           local hook=${lib.optionalString webhookShared config.age.secrets.discord-webhook.path}
@@ -161,27 +169,31 @@
             | grep -E '^[^ ]+: FAIL' || true
         }
         mask() { sed -E 's/\b[0-9]+\b/N/g'; }
-        new_fails() {  # new_fails <the FAIL lines from before>
-          local l now
-          now=$(selftest_fails)
+        # Both take the command that lists the failures (default: the whole
+        # selftest's; an instance's update uses inst_fails).
+        new_fails() {  # new_fails <the FAIL lines from before> [command...]
+          local before=$1 l now get=(selftest_fails)
+          shift; [ $# -eq 0 ] || get=("$@")
+          now=$("''${get[@]}")
           while IFS= read -r l; do
             [ -n "$l" ] || continue
-            mask <<<"$l" | grep -qxF -f <(mask < "$1") || echo "$l"
+            mask <<<"$l" | grep -qxF -f <(mask < "$before") || echo "$l"
           done <<<"$now"
         }
         # The "before": only what fails twice, 30 s apart. A blip caught by a
         # single run (DNS timing out while every node builds) would otherwise
         # count as failing already, and hide that check breaking for real
         # after the update. Blips after the update get the 10 min of retries.
-        steady_fails() {
-          local l first
-          first=$(selftest_fails)
+        steady_fails() {  # steady_fails [command...]
+          local l first get=(selftest_fails)
+          [ $# -eq 0 ] || get=("$@")
+          first=$("''${get[@]}")
           [ -n "$first" ] || return 0
           sleep 30
           while IFS= read -r l; do
             [ -n "$l" ] || continue
             if mask <<<"$l" | grep -qxF -f <(mask <<<"$first"); then echo "$l"; fi
-          done <<<"$(selftest_fails)"
+          done <<<"$("''${get[@]}")"
         }
 
         unlock() {
@@ -225,21 +237,36 @@
           rm -f "$D/moved-vms"
         }
 
-        # The controller, from the same checkout -- by the last node to finish,
-        # once per revision: the first node to create controller.<rev> in Ceph
-        # does it (when every node was already up to date, they all get
-        # here). `controller <rev> force` (cluster-update controller) skips that.
-        # The node that does it also sends the update's one Discord summary:
-        # every node's result and the controller's.
-        controller() {
-          local rev=$1 force=''${2:-} n s t st nodes="" f sel
+        # ---- after the nodes: the instances, and OpenTofu's drift
+        # By the last node to finish, once per revision: the first node to
+        # create instances.<rev> in Ceph does it (when every node was already
+        # up to date, they all get here). `cluster-update instances` (force)
+        # skips that, and the summary. The node that does it also sends the
+        # update's one Discord summary: every node, every instance, OpenTofu,
+        # the selftest.
+        last_steps() {
+          local rev=$1 force=''${2:-} n s t st nodes="" f sel cookie tries=0
           if [ -z "$force" ]; then
-            if [ -n "$(pending_others)" ]; then echo "other nodes are still updating: the last one does the controller"; return 0; fi
-            if ! "''${R[@]}" create "controller.$rev" 2>/dev/null; then echo "another node did the controller for $rev"; return 0; fi
-            "''${R[@]}" ls | grep '^controller\.' | grep -vx "controller.$rev" | while read -r o; do "''${R[@]}" rm "$o"; done
+            if [ -n "$(pending_others)" ]; then echo "other nodes are still updating: the last one does the instances"; return 0; fi
+            if ! "''${R[@]}" create "instances.$rev" 2>/dev/null; then echo "another node did the instances for $rev"; return 0; fi
+            "''${R[@]}" ls | grep -E '^(controller|instances)\.' | grep -vx "instances.$rev" | while read -r o; do "''${R[@]}" rm "$o"; done
           fi
-          CTL_RESULT="not run"
-          controller_step "$rev" || true
+          INST_SUMMARY="not run" TOFU_RESULT="not run"
+          # Under the update lock: no node starts updating meanwhile, and the
+          # console's backup copies wait for it (unifi.nix).
+          cookie="$SELF-inst-$(date +%s)"
+          until "''${R[@]}" lock get lock update --lock-cookie "$cookie" --lock-duration 7200 \
+                --lock-description "$SELF instances" 2>/dev/null; do
+            tries=$((tries + 1))
+            [ $tries -lt 120 ] || { problem "instances: no turn within an hour"; INST_SUMMARY="no turn"; break; }
+            sleep 30
+          done
+          if [ $tries -lt 120 ]; then
+            echo "$cookie" > "$D/cookie"
+            instances_step "$rev" || true
+            drift_step || true
+            unlock
+          fi
           [ -z "$force" ] || return 0
           for n in "$SELF" "''${OTHERS[@]}"; do
             s=$("''${R[@]}" get "status.$n" - 2>/dev/null) || s="0 unknown -"
@@ -251,43 +278,162 @@
           if [ -z "$f" ]; then sel="selftest: ok"
           else sel="selftest: $(wc -l <<<"$f") FAIL ($(paste -sd';' <<<"$f" | cut -c1-600))"; fi
           echo "$sel"
-          discord "update to $rev: $nodes; controller: $CTL_RESULT; $sel"
+          discord "update to $rev: $nodes; instances: $INST_SUMMARY; tofu: $TOFU_RESULT; $sel"
         }
 
-        controller_step() {
-          local work=$D/tofu changes other
-          # One node at a time here too: when several were already up to date,
-          # each gets this far.
-          local cookie n=0
-          cookie="$SELF-ctl-$(date +%s)"
-          until "''${R[@]}" lock get lock update --lock-cookie "$cookie" --lock-duration 3600 \
-                --lock-description "$SELF controller" 2>/dev/null; do
-            n=$((n + 1)); [ $n -lt 120 ] || { problem "controller: no turn within an hour"; CTL_RESULT="no turn"; return 1; }
-            sleep 30
+        # Each instance with update = "auto" in _instances.nix gets this
+        # revision's system the way the nodes do: installed for its next boot,
+        # then one clean restart -- never a switch. Where its system comes from
+        # is the table's `build`: "self", the instance builds it from this
+        # checkout (sent in; its own nix, cache.nixos.org, a memory limit), or
+        # "cache", this node takes it from vmtest's cache and copies the paths
+        # the instance lacks in. Failing checks after the restart (new ones,
+        # as for the nodes) put the previous system back. Stopped instances
+        # wait for the next run.
+        INSTANCES=(${lib.escapeShellArgs autoInstances})
+        MANUAL=(${lib.escapeShellArgs manualInstances})
+        SRC_IN=/var/lib/cluster-update-src   # the checkout, inside a "self" instance
+
+        # A command inside the instance, with NixOS's PATH (incus exec's
+        # default has no /run/current-system).
+        iexec() { local i=$1; shift; incus exec "$i" -- /run/current-system/sw/bin/env PATH=/run/current-system/sw/bin:/run/wrappers/bin "$@"; }
+        # What fails for one instance: its selftest lines (service-check,
+        # instance-net), and its failed units.
+        inst_fails() {
+          selftest_fails | grep -F "$1: " | grep "^$1: " || true
+          { iexec "$1" systemctl --failed --no-legend --plain </dev/null 2>/dev/null || true; } \
+            | awk -v i="$1" 'NF {print i ": FAIL  failed unit inside: " $1}'
+        }
+        # Back from a restart: booted the system it should have, finished
+        # starting, and nothing failing that didn't before -- within 10 min.
+        # Sets WHY when not.
+        inst_wait() {  # inst_wait <instance> <system> <before file>
+          local i=$1 want=$2 until=$((SECONDS + 600)) b="" new
+          WHY=""
+          until b=$(iexec "$i" readlink -f /run/booted-system </dev/null 2>/dev/null) && [ -n "$b" ]; do
+            [ $SECONDS -lt $until ] || { WHY="not back within 10 min"; return 1; }
+            sleep 5
           done
-          echo "$cookie" > "$D/cookie"
-          trap unlock RETURN
-          echo "== the controller (OpenTofu)"
-          if ! FLAKE=$FLAKE elements-tofu-prepare "$D/src" "$work" "''${NIXB[@]}" >/dev/null; then
-            problem "controller: the console's image isn't in vmtest's cache -- not updated"; CTL_RESULT="image not in the cache"; return 1
+          [ "$b" = "$want" ] || { WHY="it booted $b instead"; return 1; }
+          iexec "$i" timeout $((until - SECONDS > 0 ? until - SECONDS : 1)) systemctl is-system-running --wait </dev/null >/dev/null 2>&1 || true
+          while new=$(new_fails "$3" inst_fails "$i") && [ -n "$new" ] && [ $SECONDS -lt $until ]; do
+            sleep 20
+          done
+          [ -z "$new" ] || { WHY="new failures: $(paste -sd';' <<<"$new" | cut -c1-600)"; return 1; }
+        }
+        # Two system generations stay (the console's closure carries a 1.4 GB
+        # image per release; its root is 12 GiB), and the boot menu follows.
+        inst_gc() {
+          iexec "$1" sh -c "rm -rf $SRC_IN; nix-env -p /nix/var/nix/profiles/system --delete-generations +2 \
+            && /run/current-system/bin/switch-to-configuration boot && nix-store --gc" </dev/null >/dev/null 2>&1 || true
+        }
+
+        instance_update() {  # instance_update <name> <system> <build> <memory> <rev>; sets RESULT
+          local i=$1 sys=$2 build=$3 mem=$4 rev=$5 st new cur prev missing rc=0 t0
+          st=$(incus list -f json </dev/null | jq -r --arg i "$i" '.[] | select(.name == $i) | .status') || st=""
+          case $st in
+            Running) ;;
+            "") RESULT="not in Incus"; return 0 ;;   # the selftest says so too
+            *) RESULT="$st, skipped (next run)"; return 0 ;;
+          esac
+          echo "== $i: its system for $rev (build: $build)"
+          if [ "$build" = cache ]; then
+            if ! new=$(nix build --no-link --print-out-paths "''${NIXB[@]}" \
+                "$FLAKE#nixosConfigurations.$sys.config.system.build.toplevel" 2>"$D/build-$i.log"); then
+              problem "$i: its system for $rev isn't in vmtest's cache -- not updated"; RESULT="not in the cache"; return 1
+            fi
+          else
+            if ! git -C "$D/src" archive --format=tar HEAD \
+                | iexec "$i" sh -c "rm -rf $SRC_IN && mkdir -p $SRC_IN && tar -x -C $SRC_IN"; then
+              problem "$i: couldn't send it the checkout -- not updated"; RESULT="checkout not sent"; return 1
+            fi
+            # The evaluation is what needs memory, and it runs in this scope
+            # (the daemon's builds don't): over the limit, it's killed instead
+            # of the instance's own services.
+            new=$(timeout 3600 incus exec "$i" -- /run/current-system/sw/bin/env PATH=/run/current-system/sw/bin \
+                systemd-run --scope --quiet -p MemoryMax="$mem" -p MemorySwapMax=0 \
+                nix --extra-experimental-features 'nix-command flakes' build --no-link --print-out-paths \
+                "path:$SRC_IN#nixosConfigurations.$sys.config.system.build.toplevel" </dev/null 2>"$D/build-$i.log") || rc=$?
+            new=$(tail -n1 <<<"$new")
+            if [ $rc -eq 137 ] || grep -q 'oom\|Killed' "$D/build-$i.log"; then
+              problem "$i: building its system ran out of memory (MemoryMax=$mem inside it) -- not updated. Have the cache build it: build = \"cache\" in _instances.nix (or a larger buildMemory)"
+              RESULT="build out of memory"; inst_gc "$i"; return 1
+            elif [ $rc -ne 0 ] || [ -z "$new" ]; then
+              problem "$i: building its system failed ($(grep -m1 'error' "$D/build-$i.log" || tail -n1 "$D/build-$i.log")) -- not updated"
+              RESULT="build FAILED"; inst_gc "$i"; return 1
+            fi
           fi
-          rm -f "$work/update.plan"
-          elements-tofu-run "$work" plan -input=false -out=update.plan >/dev/null \
-            || { problem "controller: OpenTofu plan failed (journalctl -u cluster-update)"; CTL_RESULT="plan FAILED"; return 1; }
-          elements-tofu-run "$work" show -json update.plan | grep '^{' > "$work/plan.json"
-          changes=$(jq -r '.resource_changes[]? | select(.change.actions != ["no-op"] and .change.actions != ["read"]) | .address' "$work/plan.json")
-          if [ -z "$changes" ]; then echo "controller: nothing to change"; CTL_RESULT="nothing to change"; return 0; fi
-          # The controller, the UniFi OS console: its image and its instance
-          other=$(grep -vxE 'incus_(image|instance)\.unifi_os' <<<"$changes" || true)
-          if [ -n "$other" ]; then
-            problem "controller: the plan also changes $(echo "$other" | tr '\n' ' ')-- not applied; review it with nix run .#tofu -- plan"
-            CTL_RESULT="NOT applied (the plan changes more than the controller)"; return 1
+          cur=$(iexec "$i" readlink -f /run/booted-system </dev/null) || cur=""
+          if [ "$new" = "$cur" ]; then echo "$i: up to date"; RESULT="up to date"; inst_gc "$i"; return 0; fi
+
+          if [ "$build" = cache ]; then
+            missing=$(nix-store -qR "$new" | iexec "$i" xargs nix-store --check-validity --print-invalid) || missing=""
+            echo "  copying $(grep -c . <<<"$missing" || true) store paths in"
+            # shellcheck disable=SC2086  # one path per word
+            if [ -n "$missing" ] && ! nix-store --export $missing | iexec "$i" nix-store --import >/dev/null; then
+              problem "$i: copying its system in failed -- not updated"; RESULT="copy FAILED"; return 1
+            fi
           fi
-          if ! elements-tofu-run "$work" apply -input=false update.plan; then
-            problem "controller: OpenTofu apply FAILED (journalctl -u cluster-update)"; CTL_RESULT="apply FAILED"; return 1
+          echo "  what fails before (only new failures count afterwards)"
+          steady_fails inst_fails "$i" > "$D/before-$i"
+          prev=$(iexec "$i" readlink -f /nix/var/nix/profiles/system </dev/null)
+          if ! { iexec "$i" nix-env -p /nix/var/nix/profiles/system --set "$new" </dev/null \
+                 && iexec "$i" "$new/bin/switch-to-configuration" boot </dev/null; }; then
+            problem "$i: installing its new system failed -- not updated (it still runs the old one)"; RESULT="install FAILED"; return 1
           fi
-          echo "controller updated"
-          CTL_RESULT="updated"
+          echo "  installed for the next boot; restarting it"
+          t0=$SECONDS
+          incus restart "$i" --timeout 120 </dev/null || incus restart "$i" --force </dev/null || true
+          if inst_wait "$i" "$new" "$D/before-$i"; then
+            echo "$i: updated ($((SECONDS - t0)) s)"; RESULT="updated ($((SECONDS - t0)) s)"
+            rm -f "$D/before-$i"; inst_gc "$i"; return 0
+          fi
+          # Back to the system it ran before, the same way
+          echo "  $WHY: back to $prev"
+          local why=$WHY back="rolled back"
+          { iexec "$i" nix-env -p /nix/var/nix/profiles/system --set "$prev" </dev/null \
+            && iexec "$i" "$prev/bin/switch-to-configuration" boot </dev/null; } || back="ROLLBACK FAILED"
+          incus restart "$i" --timeout 120 </dev/null || incus restart "$i" --force </dev/null || true
+          if [ "$back" = "rolled back" ] && ! inst_wait "$i" "$prev" "$D/before-$i"; then back="rolled back, but: $WHY"; fi
+          rm -f "$D/before-$i"
+          problem "$i: after updating to $rev, $why -- $back to its previous system (the failed boot's journal: incus exec $i -- journalctl -b -1)"
+          RESULT="FAILED, $back"; return 1
+        }
+
+        instances_step() {
+          local rev=$1 e i sys build mem
+          INST_SUMMARY=""
+          for e in "''${INSTANCES[@]}"; do
+            read -r i sys build mem <<<"$e"
+            RESULT=""
+            instance_update "$i" "$sys" "$build" "$mem" "$rev" || true
+            INST_SUMMARY="$INST_SUMMARY''${INST_SUMMARY:+, }$i $RESULT"
+          done
+          for i in "''${MANUAL[@]}"; do INST_SUMMARY="$INST_SUMMARY''${INST_SUMMARY:+, }$i manual"; done
+          INST_SUMMARY=''${INST_SUMMARY:-none}
+          echo "instances: $INST_SUMMARY"
+        }
+
+        # OpenTofu only reports here: what a plan of this checkout would
+        # change. Nothing is applied unattended; a non-empty plan waits for
+        # you (nix run .#tofu -- plan / apply).
+        drift_step() {
+          local work=$D/tofu rc=0 n
+          echo "== OpenTofu: anything declared that the cluster doesn't match?"
+          if ! elements-tofu-prepare "$D/src" "$work" >/dev/null; then
+            problem "tofu: couldn't prepare the plan (journalctl -u cluster-update)"; TOFU_RESULT="plan FAILED"; return 1
+          fi
+          rm -f "$work/drift.plan"
+          elements-tofu-run "$work" plan -input=false -detailed-exitcode -out=drift.plan > "$D/tofu.log" 2>&1 || rc=$?
+          case $rc in
+            0) TOFU_RESULT="no changes" ;;
+            2) n=$(elements-tofu-run "$work" show -json drift.plan | grep '^{' \
+                 | jq '[.resource_changes[]? | select(.change.actions != ["no-op"] and .change.actions != ["read"])] | length') || n="some"
+               TOFU_RESULT="$n changes waiting (nix run .#tofu -- plan)" ;;
+            *) problem "tofu: the plan failed ($(grep -m1 -i error "$D/tofu.log" || tail -n1 "$D/tofu.log"))"; TOFU_RESULT="plan FAILED" ;;
+          esac
+          rm -f "$work/drift.plan"
+          echo "tofu: $TOFU_RESULT"
         }
 
         cmd_run() {
@@ -324,7 +470,7 @@
           done
           if [ "$target" = "$(readlink -f /run/booted-system)" ]; then
             set_status uptodate "$rev"; rm -f "$PROBLEM"; echo "already running $rev"
-            controller "$rev" || true
+            last_steps "$rev" || true
             return 0
           fi
 
@@ -421,7 +567,7 @@
           unlock
           rm -f "$PROBLEM"
           echo "updated to $rev"
-          controller "$rev" || true
+          last_steps "$rev" || true
         }
 
         cmd_status() {
@@ -467,13 +613,13 @@
         case "''${1:-}" in
           run) cmd_run ;;
           resume) cmd_resume ;;
-          controller)  # by hand, for this checkout's revision (after fixing a refused plan)
-            controller "$(git -C "$D/src" rev-parse --short HEAD)" force ;;
+          instances)  # by hand, for this checkout's revision
+            last_steps "$(git -C "$D/src" rev-parse --short HEAD)" force ;;
           status) cmd_status ;;
           release) cmd_release ;;
           vms-away) mkdir -p "$D"; vms_away ;;
           vms-back) vms_back ;;
-          *) echo "usage: cluster-update run|status|release|controller|vms-away|vms-back" >&2; exit 1 ;;
+          *) echo "usage: cluster-update run|status|release|instances|vms-away|vms-back" >&2; exit 1 ;;
         esac
       '';
     };
@@ -542,8 +688,9 @@
           Type = "oneshot";
           ExecStart = "${lib.getExe clusterUpdate} resume";
           # Up to 20 min for health, 10 (+5) for the selftest, then on the
-          # last node the controller step (its turn: up to an hour).
-          TimeoutStartSec = "2h";
+          # last node the instances (its turn: up to an hour; then each
+          # instance's build, at most an hour, and its restart and checks).
+          TimeoutStartSec = "4h";
         };
       };
 

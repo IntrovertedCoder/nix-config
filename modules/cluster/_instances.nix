@@ -1,13 +1,24 @@
 # The Incus instances built from this flake, as plain data -- like
-# _hosts.nix for the nodes. The image builds (apps/tofu.nix, vmtest's
-# cache), the checks (`cluster vm-debug`, `cluster selftest`) and the
-# backups read this list;
-# nothing else names an instance to build, check or back it up. (The
+# _hosts.nix for the nodes. The birth images (apps/tofu.nix), the weekly
+# in-place updates (update.nix), the checks (`cluster vm-debug`, `cluster
+# selftest`) and the backups read this list;
+# nothing else names an instance to build, update, check or back it up. (The
 # leading underscore keeps import-tree from loading this as a flake module.)
 #
 #   <name> = {                       # the Incus instance's name
 #     system  = "<x>";               # its system: nixosConfigurations.<x>
-#     type    = "virtual-machine";   # picks the image (only VMs so far)
+#     type    = "virtual-machine";   # picks the birth image (only VMs so far)
+#     update  = "auto";              # "auto": the weekly update installs its
+#                                    # new system and restarts it once (boot,
+#                                    # never switch); "manual": left alone
+#     build   = "self";              # who builds that system: "self", inside
+#                                    # the instance, from the update's checkout
+#                                    # (a VM); "cache", vmtest builds it and the
+#                                    # nodes copy it in (a container, or a VM
+#                                    # whose build doesn't fit in its memory)
+#     buildMemory = "1536M";         # optional, "self": the build's MemoryMax
+#                                    # inside the instance (default 1536M; the
+#                                    # console's evaluation peaks at ~620 MB)
 #     checks  = { "<what>" = "<https://... or host:port>"; };
 #                                    # what it offers, checked from the node
 #                                    # running it: any HTTP answer, or a TCP
@@ -26,6 +37,8 @@ in {
   unifi-os = {
     system = "unifi-os";
     type = "virtual-machine";
+    update = "auto";
+    build = "self";
     checks = {
       "web UI" = "https://${infra}.10:11443/";
       "device inform" = "${infra}.10:8080";

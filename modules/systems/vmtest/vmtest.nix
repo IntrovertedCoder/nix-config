@@ -29,21 +29,21 @@
     # (modules/cluster/update.nix), an hour after this runs.
     var.fleet.hosts = [ "alaptop" "antimony" ]
       ++ builtins.attrNames (import ../../cluster/_hosts.nix);
-    # ...and the images of the cluster's instances (modules/cluster/
-    # _instances.nix), which the last node to update hands to OpenTofu:
-    # each made in a VM here (the UniFi console's with its 800 MB
-    # download). The nodes take them from here.
-    var.fleet.extraBuilds = lib.concatMap (i:
-      assert lib.assertMsg (i.type == "virtual-machine") "_instances.nix: only VM images are built so far";
-      [ "nixosConfigurations.${i.system}.config.system.build.metadata"
-        "nixosConfigurations.${i.system}.config.system.build.qemuImage" ]
-    ) (lib.attrValues (import ../../cluster/_instances.nix));
-    # The console's release follows Ubiquiti's latest (modules/cluster/unifi-os.nix)
+    # ...and the systems of the cluster's instances that don't build their
+    # own (build = "cache" in modules/cluster/_instances.nix): the node doing
+    # the weekly instance updates copies them in from here. No images: an
+    # instance updates in place, and is only born from one (nix run .#tofu).
+    var.fleet.extraBuilds = map (i: "nixosConfigurations.${i.system}.config.system.build.toplevel")
+      (lib.filter (i: i.update == "auto" && i.build == "cache")
+        (lib.attrValues (import ../../cluster/_instances.nix)));
+    # The console's release follows Ubiquiti's latest (modules/cluster/unifi-os.nix).
+    # The check: its system builds (the download, unpacked), as the console
+    # will build it.
     var.fleet.pins = [ {
       name = "unifi-os";
       app = "unifi-os-pin";
       file = "modules/cluster/_unifi-os-pin.json";
-      check = "nixosConfigurations.unifi-os.config.system.build.qemuImage";
+      check = "nixosConfigurations.unifi-os.config.system.build.toplevel";
     } ];
 
     # Example two-monitor layout for the not-yet-built desktop: a 1440p

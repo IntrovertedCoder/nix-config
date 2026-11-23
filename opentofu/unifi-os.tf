@@ -1,17 +1,22 @@
 # The UniFi controller: UniFi OS Server (modules/cluster/unifi-os.nix), a
 # NixOS VM on Ceph, directly on the untagged infra segment at 10.4.0.10.
 #
-# The VM is disposable: the console's state lives on the unifi-os-data
-# volume (/var/lib/uosserver). An update = a new image from the flake -> the
-# instance is replaced, the volume stays. The app passes the image paths
-# (var.images, from modules/cluster/_instances.nix). Its web UI:
+# The VM is born from an image of its system (the Incus alias
+# unifi-os-birth, which nix run .#tofu imports when it's missing, or anew
+# with --refresh-images) and from then on updates in place: each week
+# cluster-update installs its new system inside and restarts it once
+# (update.nix; _instances.nix says how). The console's state lives on the
+# unifi-os-data volume (/var/lib/uosserver), so the VM itself can still be
+# replaced (apply -replace=incus_instance.unifi_os): it comes up on the
+# birth image's system, and the next update brings it current. Its web UI:
 # https://10.4.0.10:11443 (from Trusted).
 
-resource "incus_image" "unifi_os" {
-  source_file = {
-    metadata_path = var.images["unifi-os"].metadata
-    data_path     = var.images["unifi-os"].data
-  }
+# The image was a resource here until 2026-11: each week's new image
+# replaced the instance (~9 min, 7 of them Incus unpacking the image).
+# Forgotten, not deleted: it stays in Incus until removed by hand.
+removed {
+  from = incus_image.unifi_os
+  lifecycle { destroy = false }
 }
 
 resource "incus_storage_volume" "unifi_os_data" {
@@ -34,7 +39,7 @@ resource "incus_storage_volume" "unifi_os_data" {
 resource "incus_instance" "unifi_os" {
   name     = "unifi-os"
   type     = "virtual-machine"
-  image    = incus_image.unifi_os.fingerprint
+  image    = "unifi-os-birth" # only where it starts: see the top
   profiles = ["default"] # root disk on remote; evacuate = migrate
 
   config = {
@@ -48,6 +53,10 @@ resource "incus_instance" "unifi_os" {
     "cluster.evacuate"    = "live-migrate"
     "security.secureboot" = "false" # NixOS's systemd-boot isn't signed
   }
+
+  # The image only says what a new instance starts from; a newer birth image
+  # isn't a reason to replace this one.
+  lifecycle { ignore_changes = [image] }
 
   # Untagged on the trunk = infra. The address follows the MAC (unifi-os.nix):
   # :0a is infra .10, the old controller's address and MAC. Both had to

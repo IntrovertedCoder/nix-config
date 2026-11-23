@@ -182,36 +182,17 @@
 
     # The work directory for the runner, from a checkout of this repo: the
     # .tf files, and the values from the flake, so nothing is typed twice.
-    # Used by the app below (on the workstation), by elements-update --local
-    # and by cluster-update (on a node, from its own checkout). Prints the
-    # store paths of the instances' images, which the runner's node needs.
+    # Used by the app below (on the workstation) and by cluster-update (on a
+    # node, from its own checkout). Builds nothing: the instances' images
+    # aren't OpenTofu's (the app imports birth images itself, below).
     #
-    #   elements-tofu-prepare <checkout> <workdir> [nix build options...]
-    #
-    # FLAKE overrides the flake reference for the builds (default: the
-    # checkout), e.g. git+file://<checkout>?shallow=1 for a shallow clone.
+    #   elements-tofu-prepare <checkout> <workdir>
     prepare = pkgs.writeShellApplication {
       name = "elements-tofu-prepare";
       runtimeInputs = [ pkgs.jq pkgs.coreutils pkgs.findutils ];
       # nix comes from the caller's system (its daemon's version).
       text = /* bash */ ''
-        src=$1 dest=$2; shift 2
-        flake=''${FLAKE:-$src}
-        # Each instance's image (modules/cluster/_instances.nix, from the same
-        # checkout), for opentofu/'s var.images.<name>. Same flake, same store
-        # paths: OpenTofu only replaces an image (and so its instance) when
-        # that system actually changed.
-        instances=$(nix eval --json --impure --expr \
-          "builtins.mapAttrs (_: i: { inherit (i) system type; }) (import $src/modules/cluster/_instances.nix)")
-        images='{}' paths=()
-        while read -r name sys type; do
-          [ "$type" = virtual-machine ] || { echo "_instances.nix, $name: only VM images are built so far" >&2; exit 1; }
-          meta=$(nix build --no-link --print-out-paths "$@" "$flake#nixosConfigurations.$sys.config.system.build.metadata")
-          data=$(nix build --no-link --print-out-paths "$@" "$flake#nixosConfigurations.$sys.config.system.build.qemuImage")
-          images=$(jq --arg n "$name" --arg m "$(echo "$meta"/tarball/*.tar.xz)" --arg d "$data/nixos.qcow2" \
-            '.[$n] = {metadata: $m, data: $d}' <<<"$images")
-          paths+=("$meta" "$data")
-        done < <(jq -r 'to_entries[] | "\(.key) \(.value.system) \(.value.type)"' <<<"$instances")
+        src=$1 dest=$2
         # The cluster's plan (opentofu/cluster.tf): members and their node ids,
         # the transit VLAN and ring MTU (same on every node), and the subnets.
         values=$(nix eval --json --impure --expr "let
@@ -227,9 +208,7 @@
         mkdir -p "$dest"
         find "$dest" -maxdepth 1 \( -name '*.tf' -o -name '*.tfvars.json' \) -delete
         cp "$src"/opentofu/*.tf "$dest/"
-        jq -n --argjson i "$images" --argjson c "$values" '{images: $i, cluster: $c}' \
-          > "$dest/flake.auto.tfvars.json"
-        [ ''${#paths[@]} -eq 0 ] || printf '%s\n' "''${paths[@]}"
+        jq -n --argjson c "$values" '{cluster: $c}' > "$dest/flake.auto.tfvars.json"
       '';
     };
   in lib.mkIf pkgs.stdenv.isLinux {
@@ -247,19 +226,32 @@
         #
         #   nix run .#tofu -- plan
         #   nix run .#tofu -- apply
+        #   nix run .#tofu -- --refresh-images apply -replace=incus_instance.unifi_os
         #
         # It runs on the first node that answers, as root, against that node's
         # Incus socket: no API listener, no client certificate. The state is
         # in Ceph, so any node can run it and no workstation holds anything
-        # (elements-tofu-run above). This copies the runner and the instances'
-        # images to the node, sends the .tf files and the values from the flake
-        # to /var/lib/elements-tofu there, and runs it. A saved plan
-        # (plan -out=<file>) stays in that directory, on that node.
+        # (elements-tofu-run above). This copies the runner to the node, sends
+        # the .tf files and the values from the flake to /var/lib/elements-tofu
+        # there, and runs it. A saved plan (plan -out=<file>) stays in that
+        # directory, on that node.
+        #
+        # Birth images: each VM in _instances.nix is born from an image of its
+        # system, the Incus alias <name>-birth, and then updates in place
+        # (cluster-update). This imports one only when its alias is missing
+        # (a new cluster, a new instance), or every one anew with
+        # --refresh-images (before replacing an instance on purpose; else it
+        # is born old and catches up at the next update). Built here, so the
+        # console's 1.5 GiB crosses this link then, and only then.
 
         if [ -e opentofu/terraform.tfstate ]; then
           echo "opentofu/terraform.tfstate: the state lives in Ceph now; move this local copy away" >&2
           exit 1
         fi
+        refresh="" args=()
+        for a in "$@"; do
+          if [ "$a" = --refresh-images ]; then refresh=1; else args+=("$a"); fi
+        done
 
         node=""
         for n in "''${NODES[@]}"; do
@@ -267,20 +259,37 @@
         done
         [ -n "$node" ] || { echo "no node answers over SSH" >&2; exit 1; }
 
-        # ---- the .tf files and the values from this checkout's flake (a
-        # failed build stops here: not read through a pipe)
-        prepared=$(${lib.getExe prepare} "$PWD" "$_TMP/up")
-        images=(); [ -z "$prepared" ] || mapfile -t images <<<"$prepared"
+        # ---- the .tf files and the values from this checkout's flake
+        ${lib.getExe prepare} "$PWD" "$_TMP/up"
 
-        # ---- to the node: the runner (OpenTofu and the provider) and the
-        # images, then this checkout's files. The node first takes what
-        # vmtest's cache has (the images once Monday's build made them), so
-        # only the rest goes over this link: 1.5 GiB of console image
-        # takes minutes.
-        # shellcheck disable=SC2029  # meant to expand here
-        [ ''${#images[@]} -eq 0 ] || on "$node" "nix build --no-link ''${images[*]}" >/dev/null 2>&1 || true
-        NIX_SSHOPTS="''${SSH_OPTS[*]}" nix copy --no-check-sigs --to "ssh-ng://root@$(ip "$node")" \
-          ${runner} "''${images[@]}"
+        # ---- to the node: the runner (OpenTofu and the provider), then
+        # the birth images it lacks, then this checkout's files
+        NIX_SSHOPTS="''${SSH_OPTS[*]}" nix copy --no-check-sigs --to "ssh-ng://root@$(ip "$node")" ${runner}
+        births=$(nix eval --json --impure --expr "import $PWD/modules/cluster/_instances.nix" \
+          | jq -r 'to_entries[] | "\(.key) \(.value.system) \(.value.type)"')
+        while read -r inst sys type; do
+          [ -n "$inst" ] || continue
+          alias="$inst-birth"
+          if [ -z "$refresh" ] && on "$node" "incus image alias list -f csv </dev/null | grep -q '^$alias,'" </dev/null; then continue; fi
+          [ "$type" = virtual-machine ] || { echo "_instances.nix, $inst: only VM images are built so far" >&2; exit 1; }
+          echo "== $inst: building its birth image ($alias)"
+          meta=$(nix build --no-link --print-out-paths ".#nixosConfigurations.$sys.config.system.build.metadata")
+          data=$(nix build --no-link --print-out-paths ".#nixosConfigurations.$sys.config.system.build.qemuImage")
+          NIX_SSHOPTS="''${SSH_OPTS[*]}" nix copy --no-check-sigs --to "ssh-ng://root@$(ip "$node")" "$meta" "$data"
+          # An image Incus already has (the same build, imported before
+          # without the alias) only gets the alias: a second import of it fails.
+          on "$node" bash -euo pipefail -s <<EOF
+        m=\$(echo $meta/tarball/*.tar.xz); d=$data/nixos.qcow2
+        fp=\$(cat "\$m" "\$d" | sha256sum | cut -d' ' -f1)
+        incus image alias delete $alias </dev/null 2>/dev/null || true
+        if incus image info "\$fp" </dev/null >/dev/null 2>&1; then
+          incus image alias create $alias "\$fp" </dev/null
+        else
+          incus image import "\$m" "\$d" --alias $alias </dev/null
+        fi
+        echo "== $alias: \''${fp:0:12}"
+        EOF
+        done <<<"$births"
         W=/var/lib/elements-tofu
         tar -C "$_TMP/up" -cf - . | on "$node" \
           "mkdir -p $W && find $W -maxdepth 1 \( -name '*.tf' -o -name '*.tfvars.json' \) -delete && tar -C $W --no-same-owner --no-overwrite-dir -xf -"
@@ -289,7 +298,7 @@
         tty=(); [ -t 0 ] && tty=(-t)
         # shellcheck disable=SC2029  # meant to expand here: the arguments, quoted
         ssh "''${SSH_OPTS[@]}" "''${tty[@]}" "root@$(ip "$node")" \
-          "${runner}/bin/elements-tofu-run $W $(printf '%q ' "$@")"
+          "${runner}/bin/elements-tofu-run $W $(printf '%q ' "''${args[@]}")"
       '';
     };
   };

@@ -24,15 +24,16 @@ in {
   # runs the console: it creates the container itself, talks to it, and
   # runs device discovery.
   #
-  # The VM is disposable: its state (podman's storage with the console's
-  # volumes, server.conf with the console's id) lives on the unifi-os-data
-  # volume at /var/lib/uosserver.
-  # An update = a new image -> OpenTofu replaces the instance, the volume
-  # stays. A new console version = a new pin (_unifi-os-pin.json), which
-  # vmtest moves to Ubiquiti's latest release each Monday; turn the
-  # console's own automatic updates off in its settings (Control Plane,
-  # Updates): they would install outside the flake, and the next VM would
-  # go back to the pin's version.
+  # Its state (podman's storage with the console's volumes, server.conf with
+  # the console's id) lives on the unifi-os-data volume at /var/lib/uosserver;
+  # the VM itself could be replaced.
+  # An update happens in place (cluster-update, _instances.nix): the VM
+  # builds this system from the week's checkout itself, installs it for the
+  # next boot, and restarts once. A new console version = a new pin
+  # (_unifi-os-pin.json), which vmtest moves to Ubiquiti's latest release
+  # each Monday; turn the console's own automatic updates off in its
+  # settings (Control Plane, Updates): they would install outside the flake,
+  # and the next update would go back to the pin's version.
   # It has no SSH: `incus exec unifi-os -- ...` from a node.
   flake.nixosConfigurations.unifi-os = inputs.nixpkgs.lib.nixosSystem {
     modules = [ self.nixosModules.unifiOsServer ];
