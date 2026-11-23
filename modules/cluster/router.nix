@@ -208,6 +208,11 @@
           { Destination = "${lan.services.v4}.0/24"; Gateway = lan.ovnUplink.v4; }
           { Destination = "${lan.services.v6}::/64"; Gateway = lan.ovnUplink.v6; }
         ];
+        # OVN's router, by its pinned MAC: never looked up over IPv6
+        # multicast, which a snooping switch drops (_lan.nix, ovnUplink).
+        neighbors = lib.optionals (seg == "transit") [
+          { Address = lan.ovnUplink.v6; LinkLayerAddress = lan.ovnUplink.mac; }
+        ];
       }) segments;
 
       boot.kernel.sysctl = {

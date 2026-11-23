@@ -56,5 +56,12 @@ in {
   # behind OVN's router. That router's uplink address on the transit VLAN is
   # pinned, so the routers can route the services network to it statically.
   services = { v4 = "10.90.0"; v6 = "fd9a:7af:74af:90"; };
-  ovnUplink = { v4 = "10.91.0.10"; v6 = "fd9a:7af:74af:91::10"; };
+  # OVN's router on transit. Its MAC is pinned too (the services network's
+  # bridge.hwaddr, cluster.tf), so each router can hold a permanent IPv6
+  # neighbour entry for it (router.nix): OVN never reports joining its
+  # solicited-node group, so a switch that snoops multicast drops the
+  # routers' solicitations for it once it runs on another node (found
+  # 2026-11-23: the services network lost IPv6 to the LAN). The scheme:
+  # 02:74:af:<second octet>:00:<host>, transit 10.91 = 5b, host .10 = 0a.
+  ovnUplink = { v4 = "10.91.0.10"; v6 = "fd9a:7af:74af:91::10"; mac = "02:74:af:5b:00:0a"; };
 }

@@ -23,7 +23,7 @@ variable "cluster" {
     lan = object({
       transit   = object({ v4 = string, v6 = string })
       services  = object({ v4 = string, v6 = string })
-      ovnUplink = object({ v4 = string, v6 = string })
+      ovnUplink = object({ v4 = string, v6 = string, mac = string })
     })
   })
 }
@@ -120,6 +120,9 @@ resource "incus_network" "services" {
     # network to it statically.
     "volatile.network.ipv4.address" = local.lan.ovnUplink.v4
     "volatile.network.ipv6.address" = local.lan.ovnUplink.v6
+    # ...and its MAC, which the routers' permanent IPv6 neighbour entry
+    # names (_lan.nix, ovnUplink.mac).
+    "bridge.hwaddr" = local.lan.ovnUplink.mac
   }
   lifecycle { prevent_destroy = true }
 }
