@@ -17,6 +17,9 @@
   # ...and whose backups every node copies (unifi.nix, <instance>-backup-copy):
   # vm-debug checks those copies are recent.
   backedUp = lib.attrNames (lib.filterAttrs (_: i: i.backups or false) instances);
+  # ...and every instance, for `cluster selftest`: "<name>=1" when it needs
+  # the internet (net), "<name>=0" when not.
+  selftestInstances = lib.mapAttrsToList (n: i: "${n}=${if i.net or false then "1" else "0"}") instances;
 
   # Two programs, installed on every cluster node (Bash `${...}` is written
   # `''${...}` inside these Nix strings):
@@ -42,6 +45,7 @@
     name = "cluster-agent";
     runtimeInputs = with pkgs; [
       coreutils gnugrep gawk gnused jq util-linux procps iproute2 iputils curl
+      dnsutils                                   # host, for net-check
       ceph                                       # ceph, rbd
       config.virtualisation.incus.clientPackage  # incus
       frr                                        # vtysh
@@ -73,6 +77,7 @@
       # the mesh SSH key, or as shot when `cluster` asks its own node.
       #
       # Read-only, on this node:   ping attention space report mesh-ups stale-procs
+      #                            net-check
       #                            incus-active failed-units disk-info <osd disk>
       #                            instance-here <instance>
       #                            backup-status <instance>
@@ -173,6 +178,28 @@
             echo "WARN  no hardware report (cluster-hwcheck runs 2 min after boot, then every 15 min): disk space unknown"
           fi
           true
+          ;;
+
+        # What the house needs from this node's corner of the network, as
+        # ok/FAIL lines (cluster selftest): this node's own router answers
+        # DNS (not only the one holding the gateway: a backup's broken DNS
+        # would only show at the next failover), a name resolves through the
+        # gateway, the internet answers, and the services network answers
+        # over IPv6 (the way Trusted reaches it: OVN's gateway, both ways).
+        # Whether the router VM runs and holds the gateway is attention's.
+        net-check)
+          args 0
+          own=${(import ./_lan.nix).segments.trusted.v4}.${toString (config.var.cluster.host.id + 1)}  # router.nix's routerIp
+          svc6=${(import ./_lan.nix).services.v6}::1
+          for dns in "$own this node's router" "$GATEWAY the gateway"; do
+            if host -W 3 -t A one.one.one.one "''${dns%% *}" 2>/dev/null | grep -q 'has address'; then
+              echo "ok    DNS: ''${dns#* } (''${dns%% *}) resolves one.one.one.one"
+            else echo "FAIL  DNS: ''${dns#* } (''${dns%% *}) doesn't resolve one.one.one.one"; fi
+          done
+          if ping -c 2 -W 3 1.1.1.1 >/dev/null 2>&1; then echo "ok    internet: 1.1.1.1 answers a ping"
+          else echo "FAIL  internet: no answer to a ping to 1.1.1.1"; fi
+          if ping -6 -c 2 -W 3 "$svc6" >/dev/null 2>&1; then echo "ok    services network: its gateway $svc6 answers (OVN)"
+          else echo "FAIL  services network: its gateway $svc6 doesn't answer (OVN, or the routers' way to it)"; fi
           ;;
 
         report)
@@ -378,6 +405,7 @@
       BASH_BIN=${pkgs.bash}/bin/bash
       ROOT_PATH=${lib.makeBinPath rootTools}
       BACKED_UP=(${lib.escapeShellArgs backedUp})
+      TABLE=(${lib.escapeShellArgs selftestInstances})
 
       usage() {
         cat >&2 <<'EOF'
@@ -395,6 +423,10 @@
         cluster check-ssh                              can this node reach the others?
         cluster space                                  disk-space problems on every node (what
                                                        elements-space alerts on); exit 1 if any
+        cluster selftest                               does what the house uses work: every
+                                                       node's network, Ceph and Incus, each
+                                                       instance's services; read-only, one
+                                                       ok/FAIL line per check, exit 1 if any FAIL
       EOF
         exit 1
       }
@@ -455,14 +487,15 @@
       # A node to ask cluster-wide questions: this one if its Incus answers (it
       # may be the broken one), else the first other node that does.
       CTRL=""
-      control() {
+      try_control() {
         [ -n "$CTRL" ] && return 0
         local n
         for n in "$SELF" $(node_names); do
           if on "$n" incus-members >/dev/null 2>&1; then CTRL=$n; return 0; fi
         done
-        die "no cluster node answers (incus cluster list) -- run 'cluster debug' to see why"
+        return 1
       }
+      control() { try_control || die "no cluster node answers (incus cluster list) -- run 'cluster debug' to see why"; }
       ctl() { control; on "$CTRL" "$@"; }   # cluster-wide action
 
       # ------------------------------------------------------------------ debug
@@ -670,6 +703,58 @@
           done <<<"$out"
         done
         [ $bad = 1 ] || echo "every node's disk space is fine"
+        return $bad
+      }
+
+      # ------------------------------------------------------------------ selftest
+      # Does what the house uses work, right now? Read-only: nothing is
+      # failed over or crashed (those drills stay by hand, the design doc's
+      # Test plan). One line per check, "<where>: ok|FAIL  <what>", and
+      # exit 1 on any FAIL. The weekly update runs it before and after each
+      # node (update.nix); only FAIL lines that weren't there before stop it.
+      #   each node     its network (net-check), and the FAIL lines of its
+      #                 attention list (debug's; not the WARNs: "no hardware
+      #                 report yet" is normal just after a boot)
+      #   cluster       Ceph, the Incus members, instances that should run
+      #   each instance in _instances.nix that runs: what it offers
+      #                 (service-check), and its internet and DNS from inside
+      #                 where the table says net
+      cmd_selftest() {
+        local n e inst net st insts bad=0
+        say() {  # say <where> <lines>
+          local l
+          while IFS= read -r l; do
+            [ -n "$l" ] || continue
+            case $l in FAIL*) bad=1 ;; esac
+            echo "$1: $l"
+          done <<<"$2"
+        }
+        for n in $(node_names); do
+          if ! reachable "$n"; then say "$n" "FAIL  unreachable over SSH on the mesh"; continue; fi
+          say "$n" "$(on "$n" net-check 2>&1 || echo "FAIL  net-check didn't run")"
+          say "$n" "$(on "$n" attention 2>/dev/null | grep '^FAIL' || true)"
+        done
+        if ! try_control; then
+          say cluster "FAIL  no node's Incus answers (incus cluster list)"
+          return 1
+        fi
+        e=$(ctl summary 2>&1 || true)
+        if [ -z "$e" ]; then say cluster "ok    Ceph HEALTH_OK, every Incus member online, every instance that should run runs"
+        else while IFS= read -r n; do say cluster "FAIL  $n"; done <<<"$e"; fi
+        insts=$(ctl incus-instances 2>/dev/null || echo '[]')
+        for e in "''${TABLE[@]}"; do
+          inst=''${e%=*} net=''${e##*=}
+          st=$(jq -r --arg i "$inst" '.[] | select(.name == $i) | .status' <<<"$insts")
+          case $st in
+            "") say "$inst" "FAIL  in _instances.nix but not in Incus (nix run .#tofu -- plan)" ;;
+            Running)
+              say "$inst" "$(ctl service-check "$inst" 2>&1 || echo "FAIL  service-check didn't run")"
+              [ "$net" = 1 ] && say "$inst" "$(ctl instance-net "$inst" 2>&1 || echo "FAIL  instance-net didn't run")"
+              ;;
+            # Whether it should be running is summary's (above)
+            *) say "$inst" "note  $st: its services aren't checked" ;;
+          esac
+        done
         return $bad
       }
 
@@ -892,6 +977,7 @@
         replace-osd) shift; cmd_replace_osd "$@" ;;
         check-ssh)   shift; cmd_check_ssh ;;
         space)       shift; cmd_space ;;
+        selftest)    shift; cmd_selftest ;;
         *) usage ;;
       esac
     '';

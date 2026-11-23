@@ -29,6 +29,9 @@
   # - Back up (cluster-update-resume): once the cluster is healthy again,
   #   bring the VMs back and release the lock. If the node doesn't come
   #   back healthy it keeps the lock, so no other node updates this week.
+  #   Healthy means Ceph and Incus, and then `cluster selftest` (every
+  #   node's network, each instance's services) with no failure that
+  #   wasn't there before this node started.
   # - The last node to finish updates the controller, the UniFi OS console
   #   (OpenTofu: a new image, a replaced instance), but only when the plan
   #   does nothing else; anything more is left for you.
@@ -54,7 +57,7 @@
     clusterUpdate = pkgs.writeShellApplication {
       name = "cluster-update";
       runtimeInputs = with pkgs; [
-        coreutils gnugrep gawk jq git iproute2 iputils curl
+        coreutils gnugrep gnused gawk jq git iproute2 iputils curl util-linux
         ceph config.virtualisation.incus.clientPackage
         config.nix.package config.systemd.package
         tofuRun tofuPrepare
@@ -146,6 +149,27 @@
           until healthy; do [ $SECONDS -lt "$until" ] || return 1; sleep 10; done
         }
 
+        # The functional check on top (`cluster selftest`, tools.nix, as
+        # shot): every node's network, each instance's services. Taken
+        # before this node installs anything and again once it's back, and
+        # only FAIL lines that are new since before stop the roll -- so an
+        # upstream outage that started before 04:00 neither holds the lock
+        # nor pages you. Lines compare with their numbers masked: "12 min
+        # old" and "14 min old" are the same failure.
+        selftest_fails() {
+          timeout 300 runuser -u shot -- ${lib.getExe config.var.cluster.tool} selftest 2>&1 \
+            | grep -E '^[^ ]+: FAIL' || true
+        }
+        mask() { sed -E 's/\b[0-9]+\b/N/g'; }
+        new_fails() {  # new_fails <the FAIL lines from before>
+          local l now
+          now=$(selftest_fails)
+          while IFS= read -r l; do
+            [ -n "$l" ] || continue
+            mask <<<"$l" | grep -qxF -f <(mask < "$1") || echo "$l"
+          done <<<"$now"
+        }
+
         unlock() {
           local cookie locker
           cookie=$(cat "$D/cookie" 2>/dev/null) || return 0
@@ -194,7 +218,7 @@
         # The node that does it also sends the update's one Discord summary:
         # every node's result and the controller's.
         controller() {
-          local rev=$1 force=''${2:-} n s t st nodes=""
+          local rev=$1 force=''${2:-} n s t st nodes="" f sel
           if [ -z "$force" ]; then
             if [ -n "$(pending_others)" ]; then echo "other nodes are still updating: the last one does the controller"; return 0; fi
             if ! "''${R[@]}" create "controller.$rev" 2>/dev/null; then echo "another node did the controller for $rev"; return 0; fi
@@ -208,7 +232,12 @@
             read -r t st _ <<<"$s"
             nodes="$nodes''${nodes:+, }$n $st"
           done
-          discord "update to $rev: $nodes; controller: $CTL_RESULT"
+          # ...and the selftest once more, now everything has updated
+          f=$(selftest_fails)
+          if [ -z "$f" ]; then sel="selftest: ok"
+          else sel="selftest: $(wc -l <<<"$f") FAIL ($(paste -sd';' <<<"$f" | cut -c1-600))"; fi
+          echo "$sel"
+          discord "update to $rev: $nodes; controller: $CTL_RESULT; $sel"
         }
 
         controller_step() {
@@ -303,6 +332,11 @@
           if ! wait_healthy 900; then
             unlock; set_status failed "$rev"; problem "the cluster isn't healthy -- not updating"; exit 1
           fi
+          echo "== $rev: the selftest, before"
+          selftest_fails > "$D/selftest-before"
+          if [ -s "$D/selftest-before" ]; then
+            echo "failing already (only new failures stop the update):"; cat "$D/selftest-before"
+          else echo "every check passes"; fi
           set_status updating "$rev"
           printf '%s %s\n' "$target" "$rev" > "$D/in-progress"
           echo "== $rev: installing for the next boot"
@@ -344,6 +378,26 @@
             problem "not healthy 20 min after updating to $rev -- holding the update lock, so no other node updates. Fix it, then cluster-update release"
             exit 1
           fi
+          # Healthy by Ceph and Incus; now what the house uses. New failures
+          # get 10 minutes to clear (a router VM still starting, a service
+          # still loading), then count like the above.
+          if [ -e "$D/selftest-before" ]; then
+            echo "== the selftest: anything failing that didn't before?"
+            local new until=$((SECONDS + 600))
+            while new=$(new_fails "$D/selftest-before") && [ -n "$new" ] && [ $SECONDS -lt $until ]; do
+              sleep 30
+            done
+            if [ -n "$new" ]; then
+              mv "$D/in-progress" "$D/failed"; set_status failed "$rev"
+              problem "selftest: new since updating to $rev: $(paste -sd';' <<<"$new" | cut -c1-900) -- holding the update lock, so no other node updates. Fix it, then cluster-update release"
+              exit 1
+            fi
+            echo "nothing new"
+          else
+            # This run started on a system without the selftest
+            echo "== no selftest from before this update (it started on an older system): not checked this time"
+          fi
+          rm -f "$D/selftest-before"
           # Healthy: the new system becomes the default (loader.conf's again).
           bootctl set-default "" 2>/dev/null || true
           echo "== bringing VMs back"
@@ -386,7 +440,7 @@
             echo "the system it's running is the default again"
           fi
           bootctl set-default "" 2>/dev/null || true
-          rm -f "$D/failed" "$D/in-progress"
+          rm -f "$D/failed" "$D/in-progress" "$D/selftest-before"
           unlock
           # Also a lock left by this node's failed run under an older cookie.
           "''${R[@]}" lock info lock update --format=json 2>/dev/null \
@@ -473,7 +527,9 @@
         serviceConfig = {
           Type = "oneshot";
           ExecStart = "${lib.getExe clusterUpdate} resume";
-          TimeoutStartSec = "1h";
+          # Up to 20 min for health, 10 (+5) for the selftest, then on the
+          # last node the controller step (its turn: up to an hour).
+          TimeoutStartSec = "2h";
         };
       };
 
