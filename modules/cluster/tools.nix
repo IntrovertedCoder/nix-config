@@ -720,7 +720,7 @@
       #                 (service-check), and its internet and DNS from inside
       #                 where the table says net
       cmd_selftest() {
-        local n e inst net st insts bad=0
+        local n e inst net st insts out bad=0
         say() {  # say <where> <lines>
           local l
           while IFS= read -r l; do
@@ -731,7 +731,8 @@
         }
         for n in $(node_names); do
           if ! reachable "$n"; then say "$n" "FAIL  unreachable over SSH on the mesh"; continue; fi
-          say "$n" "$(on "$n" net-check 2>&1 || echo "FAIL  net-check didn't run")"
+          if out=$(on "$n" net-check 2>&1); then say "$n" "$out"
+          else say "$n" "FAIL  net-check didn't run ($(tail -n1 <<<"''${out:-timed out}"))"; fi
           say "$n" "$(on "$n" attention 2>/dev/null | grep '^FAIL' || true)"
         done
         if ! try_control; then
