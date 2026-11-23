@@ -5,23 +5,18 @@
   # Public half of secrets/cluster-ssh-key.age.
   clusterSshPub = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIH8E4sA4+wHcXXN7kGC+E7kkoVDzp75hFzCspGCETyVP cluster-mesh";
 
-  # What `cluster vm-debug <instance>` checks an instance offers, from the
-  # node it asks: a URL (any HTTP answer counts) or a host:port (a TCP
-  # connection). The controller's address: unifi-os.tf's hwaddr, :0a.
-  controller = "${(import ./_lan.nix).segments.infra.v4}.10";
-  services = {
-    unifi-os = {
-      "web UI" = "https://${controller}:11443/";
-      "device inform" = "${controller}:8080";
-    };
-  };
+  # From the instance table (_instances.nix): what `cluster vm-debug
+  # <instance>` checks an instance offers, from the node it asks: a URL (any
+  # HTTP answer counts) or a host:port (a TCP connection)...
+  instances = import ./_instances.nix;
+  services = lib.mapAttrs (_: i: i.checks) (lib.filterAttrs (_: i: i ? checks) instances);
   serviceCases = lib.concatStringsSep "\n" (lib.mapAttrsToList (inst: checks:
     "${inst}) " + lib.concatStringsSep "; " (lib.mapAttrsToList (what: target:
       "${if builtins.match "https?://.*" target != null then "check_url" else "check_tcp"} ${lib.escapeShellArg what} ${lib.escapeShellArg target}"
     ) checks) + " ;;") services);
   # ...and whose backups every node copies (unifi.nix, <instance>-backup-copy):
   # vm-debug checks those copies are recent.
-  backedUp = [ "unifi-os" ];
+  backedUp = lib.attrNames (lib.filterAttrs (_: i: i.backups or false) instances);
 
   # Two programs, installed on every cluster node (Bash `${...}` is written
   # `''${...}` inside these Nix strings):

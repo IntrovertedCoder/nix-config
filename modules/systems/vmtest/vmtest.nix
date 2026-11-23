@@ -15,7 +15,7 @@
     ];
   };
 
-  flake.nixosModules.vmtestSettings = { pkgs, ... }: {
+  flake.nixosModules.vmtestSettings = { pkgs, lib, ... }: {
 
     boot.loader.systemd-boot.enable = true;
     boot.loader.efi.canTouchEfiVariables = true;
@@ -29,13 +29,15 @@
     # (modules/cluster/update.nix), an hour after this runs.
     var.fleet.hosts = [ "alaptop" "antimony" ]
       ++ builtins.attrNames (import ../../cluster/_hosts.nix);
-    # ...and the UniFi OS console's VM image (the controller), which the
-    # last node to update hands to OpenTofu: made in a VM here, with the
-    # console's 800 MB download. The nodes take it from here.
-    var.fleet.extraBuilds = [
-      "nixosConfigurations.unifi-os.config.system.build.metadata"
-      "nixosConfigurations.unifi-os.config.system.build.qemuImage"
-    ];
+    # ...and the images of the cluster's instances (modules/cluster/
+    # _instances.nix), which the last node to update hands to OpenTofu:
+    # each made in a VM here (the UniFi console's with its 800 MB
+    # download). The nodes take them from here.
+    var.fleet.extraBuilds = lib.concatMap (i:
+      assert lib.assertMsg (i.type == "virtual-machine") "_instances.nix: only VM images are built so far";
+      [ "nixosConfigurations.${i.system}.config.system.build.metadata"
+        "nixosConfigurations.${i.system}.config.system.build.qemuImage" ]
+    ) (lib.attrValues (import ../../cluster/_instances.nix));
     # The console's release follows Ubiquiti's latest (modules/cluster/unifi-os.nix)
     var.fleet.pins = [ {
       name = "unifi-os";

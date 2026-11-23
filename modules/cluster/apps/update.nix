@@ -1,10 +1,10 @@
 { ... }: {
-  perSystem = { pkgs, lib, ... }: let
+  perSystem = { pkgs, lib, self', ... }: let
     cluster = import ./_lib.nix { inherit pkgs lib; };
   in lib.mkIf pkgs.stdenv.isLinux {
     packages.elements-update = cluster.mkApp {
       name = "elements-update";
-      runtimeInputs = [ pkgs.git ];
+      runtimeInputs = [ pkgs.git pkgs.gnutar ];
       text = /* bash */ ''
         # Update the whole cluster now: the nodes and the controller. It starts
         # the same run as the weekly timer (cluster-update, modules/cluster/
@@ -40,18 +40,19 @@
             || echo "note: uncommitted changes aren't part of this update (only main's commits are)"
           echo "== building main ($(git rev-parse --short main)) here"
           flake="git+file://$PWD?rev=$(git rev-parse main)"
-          image=$(nix build --no-link --print-out-paths \
-            "$flake#nixosConfigurations.unifi-os.config.system.build.metadata" \
-            "$flake#nixosConfigurations.unifi-os.config.system.build.qemuImage")
+          # The instances' images (_instances.nix), as the last node will
+          # want them: from main's table, not this working tree's.
+          mkdir "$_TMP/main" && git archive main | tar -x -C "$_TMP/main"
+          prepared=$(FLAKE=$flake ${lib.getExe self'.packages.elements-tofu-prepare} "$_TMP/main" "$_TMP/tofu")
+          images=(); [ -z "$prepared" ] || mapfile -t images <<<"$prepared"
           git bundle create -q "$_TMP/main.bundle" main
           for n in "''${NODES[@]}"; do
             nm=$(name "$n")
             sys=$(nix build --no-link --print-out-paths "$flake#nixosConfigurations.$nm.config.system.build.toplevel")
             # (nix copy only sends what the node lacks: the console's 1.5 GB
             # image goes once per new image, not every run.)
-            echo "== $nm: copying its system, the console's image and the bundle"
-            # shellcheck disable=SC2086  # $image: two store paths
-            NIX_SSHOPTS="''${SSH_OPTS[*]}" nix copy --no-check-sigs --to "ssh-ng://root@$(ip "$n")" "$sys" $image
+            echo "== $nm: copying its system, the instances' images and the bundle"
+            NIX_SSHOPTS="''${SSH_OPTS[*]}" nix copy --no-check-sigs --to "ssh-ng://root@$(ip "$n")" "$sys" "''${images[@]}"
             on "$n" "mkdir -p $D && cat > $D/local.bundle && echo $D/local.bundle > $D/source" < "$_TMP/main.bundle"
           done
         fi

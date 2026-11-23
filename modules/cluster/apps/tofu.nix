@@ -182,9 +182,9 @@
 
     # The work directory for the runner, from a checkout of this repo: the
     # .tf files, and the values from the flake, so nothing is typed twice.
-    # Used by the app below (on the workstation) and by cluster-update (on
-    # a node, from its own checkout). Prints the store paths of the UniFi
-    # OS console's image, which the runner's node needs.
+    # Used by the app below (on the workstation), by elements-update --local
+    # and by cluster-update (on a node, from its own checkout). Prints the
+    # store paths of the instances' images, which the runner's node needs.
     #
     #   elements-tofu-prepare <checkout> <workdir> [nix build options...]
     #
@@ -197,11 +197,21 @@
       text = /* bash */ ''
         src=$1 dest=$2; shift 2
         flake=''${FLAKE:-$src}
-        # The UniFi OS console's VM image (modules/cluster/unifi-os.nix). Same
-        # flake, same store paths: OpenTofu only replaces the image (and so
-        # the instance) when the system actually changed.
-        osMeta=$(nix build --no-link --print-out-paths "$@" "$flake#nixosConfigurations.unifi-os.config.system.build.metadata")
-        osData=$(nix build --no-link --print-out-paths "$@" "$flake#nixosConfigurations.unifi-os.config.system.build.qemuImage")
+        # Each instance's image (modules/cluster/_instances.nix, from the same
+        # checkout), for opentofu/'s var.images.<name>. Same flake, same store
+        # paths: OpenTofu only replaces an image (and so its instance) when
+        # that system actually changed.
+        instances=$(nix eval --json --impure --expr \
+          "builtins.mapAttrs (_: i: { inherit (i) system type; }) (import $src/modules/cluster/_instances.nix)")
+        images='{}' paths=()
+        while read -r name sys type; do
+          [ "$type" = virtual-machine ] || { echo "_instances.nix, $name: only VM images are built so far" >&2; exit 1; }
+          meta=$(nix build --no-link --print-out-paths "$@" "$flake#nixosConfigurations.$sys.config.system.build.metadata")
+          data=$(nix build --no-link --print-out-paths "$@" "$flake#nixosConfigurations.$sys.config.system.build.qemuImage")
+          images=$(jq --arg n "$name" --arg m "$(echo "$meta"/tarball/*.tar.xz)" --arg d "$data/nixos.qcow2" \
+            '.[$n] = {metadata: $m, data: $d}' <<<"$images")
+          paths+=("$meta" "$data")
+        done < <(jq -r 'to_entries[] | "\(.key) \(.value.system) \(.value.type)"' <<<"$instances")
         # The cluster's plan (opentofu/cluster.tf): members and their node ids,
         # the transit VLAN and ring MTU (same on every node), and the subnets.
         values=$(nix eval --json --impure --expr "let
@@ -217,11 +227,9 @@
         mkdir -p "$dest"
         find "$dest" -maxdepth 1 \( -name '*.tf' -o -name '*.tfvars.json' \) -delete
         cp "$src"/opentofu/*.tf "$dest/"
-        jq -n --arg om "$(echo "$osMeta"/tarball/*.tar.xz)" --arg od "$osData/nixos.qcow2" \
-          --argjson c "$values" \
-          '{unifi_os_image: {metadata: $om, data: $od}, cluster: $c}' \
+        jq -n --argjson i "$images" --argjson c "$values" '{images: $i, cluster: $c}' \
           > "$dest/flake.auto.tfvars.json"
-        printf '%s\n' "$osMeta" "$osData"
+        [ ''${#paths[@]} -eq 0 ] || printf '%s\n' "''${paths[@]}"
       '';
     };
   in lib.mkIf pkgs.stdenv.isLinux {
@@ -243,7 +251,7 @@
         # It runs on the first node that answers, as root, against that node's
         # Incus socket: no API listener, no client certificate. The state is
         # in Ceph, so any node can run it and no workstation holds anything
-        # (elements-tofu-run above). This copies the runner and the UniFi
+        # (elements-tofu-run above). This copies the runner and the instances'
         # images to the node, sends the .tf files and the values from the flake
         # to /var/lib/elements-tofu there, and runs it. A saved plan
         # (plan -out=<file>) stays in that directory, on that node.
@@ -259,8 +267,10 @@
         done
         [ -n "$node" ] || { echo "no node answers over SSH" >&2; exit 1; }
 
-        # ---- the .tf files and the values from this checkout's flake
-        mapfile -t images < <(${lib.getExe prepare} "$PWD" "$_TMP/up")
+        # ---- the .tf files and the values from this checkout's flake (a
+        # failed build stops here: not read through a pipe)
+        prepared=$(${lib.getExe prepare} "$PWD" "$_TMP/up")
+        images=(); [ -z "$prepared" ] || mapfile -t images <<<"$prepared"
 
         # ---- to the node: the runner (OpenTofu and the provider) and the
         # images, then this checkout's files. The node first takes what
@@ -268,7 +278,7 @@
         # only the rest goes over this link: 1.5 GiB of console image
         # takes minutes.
         # shellcheck disable=SC2029  # meant to expand here
-        on "$node" "nix build --no-link ''${images[*]}" >/dev/null 2>&1 || true
+        [ ''${#images[@]} -eq 0 ] || on "$node" "nix build --no-link ''${images[*]}" >/dev/null 2>&1 || true
         NIX_SSHOPTS="''${SSH_OPTS[*]}" nix copy --no-check-sigs --to "ssh-ng://root@$(ip "$node")" \
           ${runner} "''${images[@]}"
         W=/var/lib/elements-tofu
