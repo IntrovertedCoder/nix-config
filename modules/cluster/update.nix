@@ -349,13 +349,22 @@
             fi
             # The evaluation is what needs memory, and it runs in this scope
             # (the daemon's builds don't): over the limit, it's killed instead
-            # of the instance's own services.
+            # of the instance's own services. (Tested: the console kept
+            # answering.) incus exec says only 255 then, and nix nothing: the
+            # scope's Result says oom-kill. A failed scope stays until reset,
+            # and would count as a failed unit inside.
+            iexec "$i" systemctl reset-failed cluster-update-build.scope </dev/null 2>/dev/null || true
             new=$(timeout 3600 incus exec "$i" -- /run/current-system/sw/bin/env PATH=/run/current-system/sw/bin \
-                systemd-run --scope --quiet -p MemoryMax="$mem" -p MemorySwapMax=0 \
+                systemd-run --scope --quiet --unit=cluster-update-build -p MemoryMax="$mem" -p MemorySwapMax=0 \
                 nix --extra-experimental-features 'nix-command flakes' build --no-link --print-out-paths \
                 "path:$SRC_IN#nixosConfigurations.$sys.config.system.build.toplevel" </dev/null 2>"$D/build-$i.log") || rc=$?
             new=$(tail -n1 <<<"$new")
-            if [ $rc -eq 137 ] || grep -q 'oom\|Killed' "$D/build-$i.log"; then
+            local result=""
+            if [ $rc -ne 0 ]; then
+              result=$(iexec "$i" systemctl show -p Result --value cluster-update-build.scope </dev/null 2>/dev/null) || result=""
+              iexec "$i" systemctl reset-failed cluster-update-build.scope </dev/null 2>/dev/null || true
+            fi
+            if [ "$result" = oom-kill ]; then
               problem "$i: building its system ran out of memory (MemoryMax=$mem inside it) -- not updated. Have the cache build it: build = \"cache\" in _instances.nix (or a larger buildMemory)"
               RESULT="build out of memory"; inst_gc "$i"; return 1
             elif [ $rc -ne 0 ] || [ -z "$new" ]; then
