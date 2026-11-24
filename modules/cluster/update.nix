@@ -336,6 +336,15 @@
             "") RESULT="not in Incus"; return 0 ;;   # the selftest says so too
             *) RESULT="$st, skipped (next run)"; return 0 ;;
           esac
+          # Its agent answers a little after a live migration (this node has
+          # just brought its VMs back: "VM agent isn't currently running").
+          local wait_agent=$((SECONDS + 120))
+          until iexec "$i" true </dev/null >/dev/null 2>&1; do
+            if [ $SECONDS -ge $wait_agent ]; then
+              problem "$i: its agent doesn't answer (incus exec) -- not updated"; RESULT="agent not answering"; return 1
+            fi
+            sleep 5
+          done
           echo "== $i: its system for $rev (build: $build)"
           if [ "$build" = cache ]; then
             if ! new=$(nix build --no-link --print-out-paths "''${NIXB[@]}" \
