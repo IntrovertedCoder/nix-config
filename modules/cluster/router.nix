@@ -14,7 +14,8 @@
   # master over the transit VLAN. A failover is a WAN reconnect of a few
   # seconds; the client-side gateway (.1 / fe80::1 on each VLAN) moves with it.
   # A master whose WAN link loses carrier (its own cable or port) hands over;
-  # an upstream outage doesn't make them take turns.
+  # an upstream outage doesn't make them take turns. So does a router whose
+  # Blocky stops answering while another router's answers.
   #
   # VRRP runs on the transit VLAN only (routers + OVN's router, never
   # clients), so nothing on a client VLAN can take part in the election.
@@ -118,6 +119,21 @@
         # Admin state from IFF_UP: operstate says "down" for a lost carrier too.
         (( $(cat /sys/class/net/wan/flags) & 1 )) || exit 0   # admin-down: not ours to judge
         [ "$(cat /sys/class/net/wan/carrier 2>/dev/null)" = 1 ]
+      '';
+      # Fails when this router's Blocky doesn't answer while another
+      # router's does, so a router with dead DNS isn't the gateway (clients
+      # ask the gateway address): it goes to FAULT, as for a dead cable, and
+      # a router whose DNS works takes over. The question is one Blocky
+      # answers itself (*.invalid, NXDOMAIN, no upstream asked), so an
+      # internet or Unbound outage doesn't count. Every router's Blocky dead:
+      # no failure here, the master stays (the internet still works).
+      dnsAnswers = pkgs.writeShellScript "router-dns" /* bash */ ''
+        answers() { ${pkgs.dnsutils}/bin/dig +time=1 +tries=1 +short "@$1" router-check.invalid >/dev/null 2>&1; }
+        answers 127.0.0.1 && exit 0
+        for peer in ${lib.concatMapStringsSep " " (h: routerIp h.id "transit") peers}; do
+          if answers "$peer"; then exit 1; fi
+        done
+        exit 0
       '';
     in {
       imports = [ self.nixosModules.nftFirewall ];
@@ -233,6 +249,11 @@
           interval = 2; fall = 3; rise = 1;      # 6 s: a real NIC's autonegotiation after link-up
           user = "nobody";
         };
+        vrrpScripts.dns = {
+          script = "${dnsAnswers}";
+          interval = 5; timeout = 4; fall = 2; rise = 2;   # ~10 s: a Blocky restart doesn't count
+          user = "nobody";
+        };
         vrrpInstances.gateway = {
           interface = "transit";
           state = "BACKUP";       # all start as backup; nopreempt needs it
@@ -242,7 +263,7 @@
           unicastSrcIp = routerIp host.id "transit";
           unicastPeers = map (h: routerIp h.id "transit") peers;
           virtualIps = lib.mapAttrsToList (seg: s: { addr = "${s.v4}.1/${toString s.plen}"; dev = seg; }) segments;
-          trackScripts = [ "wan_carrier" ];
+          trackScripts = [ "wan_carrier" "dns" ];
           # IPv6 gateway addresses move with the IPv4 ones but aren't carried
           # in the (IPv4) adverts.
           extraConfig = ''
