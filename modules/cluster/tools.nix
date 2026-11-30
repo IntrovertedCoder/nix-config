@@ -257,7 +257,16 @@
           [ "''${h%% *}" = HEALTH_OK ] || echo "ceph: $h"
           crashes=$(ceph --id status crash ls-new 2>/dev/null | tail -n +2 | wc -l)
           [ "$crashes" -gt 0 ] && echo "ceph: $crashes recent daemon crashes not yet archived (ceph crash ls-new)"
-          incus cluster list -f csv -c ns 2>/dev/null | awk -F, '$2 != "ONLINE" {print "incus: member " $1 " is " $2}'
+          # A member BLOCKED with "Needs updating to newer version" is one the
+          # weekly update hasn't reached yet, while another already runs a
+          # newer Incus: expected mid-roll (update.nix's healthy() accepts it
+          # too), so it gets its own wording, which the selftest keeps out of
+          # its FAILs. Its first Incus bump with the gate held the lock on the
+          # first node for exactly that (2026-11-30).
+          incus cluster list -f csv -c nsm 2>/dev/null | awk -F, '
+            $2 == "BLOCKED" && $3 == "Needs updating to newer version" {
+              print "incus: member " $1 " waits for its update to a newer Incus (another member runs it already)"; next }
+            $2 != "ONLINE" {print "incus: member " $1 " is " $2}'
           # The same rule as elements-health's (_instance-down.nix)
           incus list -f json 2>/dev/null | jq -r '.[] | ${instanceDown}
             | "incus: instance \(.name) should be running but is \(.status) on \(.location) (cluster vm-debug \(.name))"' || true
@@ -742,7 +751,13 @@
         fi
         e=$(ctl summary 2>&1 || true)
         if [ -z "$e" ]; then say cluster "ok    Ceph HEALTH_OK, every Incus member online, every instance that should run runs"
-        else while IFS= read -r n; do say cluster "FAIL  $n"; done <<<"$e"; fi
+        else while IFS= read -r n; do
+          case $n in
+            # mid-roll, not a failure (summary, above)
+            "incus: member "*" waits for its update to a newer Incus"*) say cluster "note  $n" ;;
+            *) say cluster "FAIL  $n" ;;
+          esac
+        done <<<"$e"; fi
         insts=$(ctl incus-instances 2>/dev/null || echo '[]')
         for e in "''${TABLE[@]}"; do
           inst=''${e%=*} net=''${e##*=}
