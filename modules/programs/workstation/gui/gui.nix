@@ -29,6 +29,7 @@
       self.nixosModules.zathura
       self.nixosModules.moonlight
       self.nixosModules.music
+      self.nixosModules.anki
     ];
     environment.systemPackages = with pkgs; [
     ];
