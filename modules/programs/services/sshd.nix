@@ -6,6 +6,8 @@
         { file = "/etc/ssh/ssh_host_ed25519_key.pub"; mode = "0644"; how = "symlink"; inInitrd = true; }
         { file = "/etc/ssh/ssh_host_rsa_key"; mode = "0600"; how = "symlink"; inInitrd = true; }
         { file = "/etc/ssh/ssh_host_rsa_key.pub"; mode = "0644"; how = "symlink"; inInitrd = true; }
+        { file = "/etc/ssh/ssh_host_mldsa44_ed25519_key"; mode = "0600"; how = "symlink"; inInitrd = true; }
+        { file = "/etc/ssh/ssh_host_mldsa44_ed25519_key.pub"; mode = "0644"; how = "symlink"; inInitrd = true; }
       ];
     };
 
@@ -34,15 +36,16 @@
     services.openssh = {
       enable = true;
       ports = [ 20530 ];
-      # The defaults plus a post-quantum host key (ML-DSA-44 + Ed25519). It
-      # lives on /persistent directly, so it is kept without a preservation
-      # symlink (which only appears at boot) and sshd-keygen makes it on the
-      # first switch. Cluster nodes get theirs pre-seeded at install, so the
-      # pinned keys in _hosts.nix match (cluster-testlab).
+      # The defaults plus a post-quantum host key (ML-DSA-44 + Ed25519),
+      # preserved like the others. The symlinks only appear at boot, so a
+      # change here goes in with `nh os boot` + reboot, not a switch (else
+      # sshd-keygen makes a throwaway key on the RAM root). Cluster nodes get
+      # theirs pre-seeded at install, so the pinned keys in _hosts.nix match
+      # (cluster-testlab).
       hostKeys = [
         { type = "rsa"; bits = 4096; path = "/etc/ssh/ssh_host_rsa_key"; }
         { type = "ed25519"; path = "/etc/ssh/ssh_host_ed25519_key"; }
-        { type = "mldsa44-ed25519"; path = "/persistent/etc/ssh/ssh_host_mldsa44_ed25519_key"; }
+        { type = "mldsa44-ed25519"; path = "/etc/ssh/ssh_host_mldsa44_ed25519_key"; }
       ];
       settings = {
         PasswordAuthentication = false;
