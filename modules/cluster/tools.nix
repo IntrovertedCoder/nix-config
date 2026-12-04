@@ -2,8 +2,14 @@
   hosts = import ./_hosts.nix;
   instanceDown = import ./_instance-down.nix;
   meshNet = "fd9a:7af:74af:ff::/64";
-  # Public half of secrets/cluster-ssh-key.age.
-  clusterSshPub = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIH8E4sA4+wHcXXN7kGC+E7kkoVDzp75hFzCspGCETyVP cluster-mesh";
+  # Keys cluster-agent accepts: the public half of secrets/cluster-ssh-key.age
+  # (cluster-mesh.pub, ML-DSA-44 + Ed25519, post-quantum since 2026-12; the
+  # nodes need OpenSSH 10.6+). To rotate without breaking `cluster`: add the
+  # new public key here and deploy, then put the new private key in the secret
+  # and deploy, then drop the old one here and deploy.
+  clusterSshPubs = [
+    (lib.removeSuffix "\n" (builtins.readFile ./cluster-mesh.pub))
+  ];
 
   # From the instance table (_instances.nix): what `cluster vm-debug
   # <instance>` checks an instance offers, from the node it asks: a URL (any
@@ -1035,9 +1041,9 @@ in {
         shell = pkgs.bashInteractive;
         home = "/var/lib/cluster-agent";  # the incus client keeps its config here
         createHome = true;
-        openssh.authorizedKeys.keys = [
-          ''restrict,from="${meshNet}",command="${lib.getExe agent}" ${clusterSshPub}''
-        ];
+        openssh.authorizedKeys.keys = map (key:
+          ''restrict,from="${meshNet}",command="${lib.getExe agent}" ${key}''
+        ) clusterSshPubs;
       };
 
       # The key `cluster` uses to reach the other nodes' cluster-agent. Every
