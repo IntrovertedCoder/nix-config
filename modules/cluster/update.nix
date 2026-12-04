@@ -51,7 +51,7 @@
     # (secrets.nix); until then the update says nothing there. Two channels:
     # updates (the summary) and action required (problems); with only the
     # first shared, problems go there too.
-    sharedWith = secret: builtins.elem host.hostKey
+    sharedWith = secret: builtins.elem host.ageKey
       ((import ../../secrets.nix).${secret}.publicKeys or []);
     webhookShared = sharedWith "secrets/discord-webhook.age";
     urgentShared = sharedWith "secrets/discord-urgent-webhook.age";

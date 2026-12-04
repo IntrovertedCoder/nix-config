@@ -30,7 +30,7 @@
     inherit (config.var.cluster) name host;
     secret = "secrets/cluster-healthchecks-ping-key.age";
     instanceDown = import ./_instance-down.nix;
-    shared = builtins.elem host.hostKey
+    shared = builtins.elem host.ageKey
       ((import ../../secrets.nix).${secret}.publicKeys or []);
 
     hc = /* bash */ ''

@@ -11,6 +11,7 @@
       self.nixosModules.sunshine
       self.nixosModules.vmtestOrchestrator
       self.nixosModules.fleetCacheServer
+      self.nixosModules.ageIdentity
       { nixpkgs.hostPlatform = "x86_64-linux"; }
     ];
   };

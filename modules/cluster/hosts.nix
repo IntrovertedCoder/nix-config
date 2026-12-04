@@ -10,6 +10,7 @@ in {
       self.nixosModules.clusterIncus
       self.nixosModules.clusterTailscale
       self.nixosModules.clusterTools
+      self.nixosModules.ageIdentity
       self.nixosModules.clusterHealth
       self.nixosModules.clusterHealthchecks
       self.nixosModules.clusterRouter

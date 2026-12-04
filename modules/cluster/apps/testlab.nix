@@ -24,7 +24,8 @@
         # (stage, don't commit) any new file first.
 
         LOGS=$(mktemp -d -t testlab.XXXX)
-        AGE_IDENTITY=''${AGE_IDENTITY:-$KEY}
+        # Your post-quantum age identity (secrets.nix), not the SSH key.
+        AGE_IDENTITY=''${AGE_IDENTITY:-$HOME/.ssh/nixos-age}
 
         targets=()
         if [ $# -eq 0 ]; then
@@ -59,6 +60,13 @@
           ( umask 077; age -d -i "$AGE_IDENTITY" \
               "secrets/hostkeys/$nm.age" >"$dir/ssh_host_ed25519_key" )
           ssh-keygen -y -f "$dir/ssh_host_ed25519_key" >"$dir/ssh_host_ed25519_key.pub"
+
+          # Its age identity (secrets/agekeys/<node>.age), what agenix decrypts
+          # with (modules/fleet/age-identity.nix): on /persistent directly.
+          agedir=$_TMP/extra-$nm/persistent/etc/age
+          install -d -m 0700 "$agedir"
+          ( umask 077; age -d -i "$AGE_IDENTITY" \
+              "secrets/agekeys/$nm.age" >"$agedir/identity" )
 
           # Clear the whole boot disk first. disko never reformats a partition that
           # already carries a filesystem signature, so after a damaged partition

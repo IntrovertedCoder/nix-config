@@ -6,6 +6,10 @@
 # `id` drives every derived address: mesh loopback fd9a:7af:74af:ff::<id>,
 # OpenFabric NET 49.0001.0000.0000.000<id>.00.
 let
+  # A host's post-quantum age recipient (secrets/recipients/<name>.pub).
+  ageRecipient = name: builtins.replaceStrings [ "\n" ] [ "" ]
+    (builtins.readFile (../../secrets/recipients + "/${name}.pub"));
+
   testNode = id: sshAddr: hostKey: {
     inherit id;
     test = true;
@@ -14,9 +18,12 @@ let
     # real nodes: their management address (10.1.0.<lanId>).
     inherit sshAddr;
     # SSH host key, pre-seeded at install from secrets/hostkeys/<name>.age so
-    # a reinstalled node keeps its identity and can decrypt agenix secrets on
-    # first boot. Also an agenix recipient (see secrets.nix).
+    # a reinstalled node keeps its identity.
     inherit hostKey;
+    # The node's agenix recipient (secrets.nix, modules/fleet/age-identity.nix):
+    # its identity is pre-seeded at install from secrets/agekeys/<name>.age,
+    # so it can decrypt agenix secrets on first boot.
+    ageKey = ageRecipient "test-node${toString id}";
     # Management: a static address on the Trusted VLAN of the trunk (node.nix,
     # _lan.nix): 10.1.0.<lanId>, fd9a:7af:74af:1::<lanId>, and the fixed
     # link-local fe80::<lanId> for break-glass. The real nodes use their

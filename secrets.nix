@@ -1,27 +1,35 @@
 # agenix recipients file. Consumed by the `agenix` CLI (not by the flake
-# itself) whenever you run `agenix -e secrets/<name>.age`.
+# itself) whenever you run `agenix -e secrets/<name>.age`, and read by
+# update.nix and healthchecks.nix to see which secrets a node can open.
 #
-# Recipients are host SSH keys, not new user keys -- sshd.nix already
-# generates and preserves /etc/ssh/ssh_host_ed25519_key(.pub) on every host,
-# and agenix's default age.identityPaths already includes that path, so
-# there's nothing new to distribute.
+# Recipients are post-quantum age keys (age1pq..., ML-KEM-768 + X25519), one
+# per host plus yours -- never SSH keys. age encrypts to an SSH key with
+# classical X25519 only, and this repo is public: those files could be
+# recorded now and decrypted once that breaks. age refuses to mix the two
+# kinds in one file. The public halves are in secrets/recipients/; the
+# private halves are ~/.ssh/nixos-age (yours -- keep an offline copy) and
+# /persistent/etc/age/identity on each host (modules/fleet/age-identity.nix).
 #
-# TODO (one-time, before secrets/*.age can be created for real): replace
-# the placeholder below with vmtest's actual host key:
-#   ssh vmtest cat /etc/ssh/ssh_host_ed25519_key.pub
+# From a workstation (agenix only looks for SSH keys by default; TMPDIR keeps
+# the plaintext in RAM, since /tmp is on disk):
+#   TMPDIR=/dev/shm nix run --inputs-from . agenix#default -- -e secrets/<name>.age -i ~/.ssh/nixos-age
+# `agenix -c` can't check age1pq recipients; to see who a file is for:
+#   grep -a '^-> ' secrets/<name>.age
 let
-  vmtest = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGXL4eFZvGU76IWAQFGax7+CQgGBmtXkdayHXp92227w root@vmtest";
+  recipient = name: builtins.replaceStrings [ "\n" ] [ "" ]
+    (builtins.readFile (./secrets/recipients + "/${name}.pub"));
 
-  # The user key (~/.ssh/nixos), so installs from a workstation can decrypt.
-  shot = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINdnAXOp0q2Ehf9KwXo2KXOD/UDnam7uyezYnUm1WdnA shot";
+  vmtest = recipient "vmtest";
+  shot = recipient "shot";
 
   clusterHosts = import ./modules/cluster/_hosts.nix;
-  clusterKeys = map (h: h.hostKey) (builtins.attrValues clusterHosts);
+  clusterKeys = map (h: h.ageKey) (builtins.attrValues clusterHosts);
 in
 {
   "secrets/discord-webhook.age".publicKeys = [ shot vmtest ] ++ clusterKeys;
   "secrets/discord-urgent-webhook.age".publicKeys = [ shot vmtest ] ++ clusterKeys;
-  "secrets/healthchecks-ping-url.age".publicKeys = [ vmtest ];
+  # shot too (it used to be vmtest only), so a rekey can run from a workstation.
+  "secrets/healthchecks-ping-url.age".publicKeys = [ shot vmtest ];
   "secrets/cluster-healthchecks-ping-key.age".publicKeys = [ shot ] ++ clusterKeys;
 
   # Tailscale OAuth client secret (auth keys: write, tag:cluster only) -- lets
@@ -39,10 +47,10 @@ in
   # reset, which the AP's location makes hard.
   "secrets/unifi-device-ssh.age".publicKeys = [ shot ] ++ clusterKeys;
 }
-# Each cluster node's SSH host private key, shipped by the cluster-testlab app at
-# install. Every node can decrypt every node's key, so any working node can
-# rebuild a broken one.
-// builtins.listToAttrs (map (name: {
-  name = "secrets/hostkeys/${name}.age";
-  value.publicKeys = [ shot ] ++ clusterKeys;
-}) (builtins.attrNames clusterHosts))
+# Each cluster node's SSH host private key and age identity, shipped by the
+# cluster-testlab app at install. Every node can decrypt every node's keys, so
+# any working node can rebuild a broken one.
+// builtins.listToAttrs (builtins.concatMap (name: [
+  { name = "secrets/hostkeys/${name}.age"; value.publicKeys = [ shot ] ++ clusterKeys; }
+  { name = "secrets/agekeys/${name}.age"; value.publicKeys = [ shot ] ++ clusterKeys; }
+]) (builtins.attrNames clusterHosts))
