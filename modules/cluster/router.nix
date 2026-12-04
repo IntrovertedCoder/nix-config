@@ -487,7 +487,9 @@
         settings = { PermitRootLogin = "prohibit-password"; PasswordAuthentication = false; KbdInteractiveAuthentication = false; };
         hostKeys = [{ path = "/var/lib/ssh/ssh_host_ed25519_key"; type = "ed25519"; }];
       };
-      users.users.root.openssh.authorizedKeys.keys = [ host.hostKey ] ++ shotKeys;
+      users.users.root.openssh.authorizedKeys.keys = [ host.hostKey ]
+        ++ lib.optional ((host.previousHostKey or null) != null) host.previousHostKey
+        ++ shotKeys;
 
       environment.systemPackages = with pkgs; [ tcpdump ethtool conntrack-tools dig ];
       documentation.enable = false;

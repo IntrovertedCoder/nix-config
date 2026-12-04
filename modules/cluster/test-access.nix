@@ -1,7 +1,7 @@
 { lib, ... }: {
   # TODO(remove before real cluster): test-lab-only access so Claude Code
   # can rebuild the test nodes unattended (`nixos-rebuild --target-host
-  # root@<node>` and nixos-anywhere reinstalls) with the ~/.ssh/nixos key.
+  # root@<node>` and nixos-anywhere reinstalls) with ~/.ssh/nixos or ~/.ssh/nixos-pq.
   # Imported only for hosts with `test = true` in _hosts.nix (see
   # hosts.nix). To remove: delete this file and the
   # `lib.optional host.test self.nixosModules.clusterTestAccess` line in

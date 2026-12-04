@@ -27,6 +27,9 @@
       || { echo "run this from the nix-config checkout: nix run .#<app>" >&2; exit 1; }
 
     NODES=(${lib.concatMapStringsSep " " (n: "${n}=${hosts.${n}.sshAddr}") names})
+    # Still ~/.ssh/nixos: the rescue ISOs attached in Proxmox were built before
+    # ~/.ssh/nixos-pq existed and accept only it. Once they're rebuilt, make
+    # this ~/.ssh/nixos-pq (the nodes already accept it).
     KEY=''${KEY:-$HOME/.ssh/nixos}
 
     name() { echo "''${1%%=*}"; }

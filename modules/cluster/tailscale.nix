@@ -18,7 +18,7 @@
   # devices reach tag:cluster on port 20530. No "ssh" section: Tailscale SSH
   # is off on the nodes (--ssh=false below). Being logged into the tailnet
   # isn't a credential -- you log in with regular sshd (port 20530,
-  # ~/.ssh/nixos), over the tailnet or the LAN:
+  # ~/.ssh/nixos-pq or ~/.ssh/nixos), over the tailnet or the LAN:
   #
   #   ssh -p 20530 shot@test-node1 cluster debug
   #

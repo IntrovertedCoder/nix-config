@@ -10,7 +10,7 @@ let
   ageRecipient = name: builtins.replaceStrings [ "\n" ] [ "" ]
     (builtins.readFile (../../secrets/recipients + "/${name}.pub"));
 
-  testNode = id: sshAddr: hostKey: {
+  testNode = id: sshAddr: hostKey: previousHostKey: rec {
     inherit id;
     test = true;
     # Where the workstation apps (nix run .#cluster-*) reach the node as root.
@@ -24,13 +24,13 @@ let
     inherit hostKey;
     hostKeyPq = builtins.replaceStrings [ "\n" ] [ "" ]
       (builtins.readFile (./hostkeys + "/test-node${toString id}.pub"));
+    # The Ed25519 host key this one replaced (2026-12): the router VM still
+    # accepts it while the switch rolls out. null once it's done.
+    inherit previousHostKey;
     # What other machines pin for this node (the cluster tool's mesh SSH,
-    # the workstation apps).
-    knownKeys = [
-      (builtins.replaceStrings [ "\n" ] [ "" ]
-        (builtins.readFile (./hostkeys + "/test-node${toString id}.pub")))
-      hostKey
-    ];
+    # the workstation apps): the post-quantum key only. ssh prefers a key
+    # type it already knows, so this is the one checked.
+    knownKeys = [ hostKeyPq ];
     # The node's agenix recipient (secrets.nix, modules/fleet/age-identity.nix):
     # its identity is pre-seeded at install from secrets/agekeys/<name>.age,
     # so it can decrypt agenix secrets on first boot.
@@ -66,7 +66,7 @@ let
     ];
   };
 in {
-  test-node1 = testNode 1 "10.123.58.148" "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKbf3UN2FTuOSYsc2HscLPvWH03Sk7yjbludv1Vh2uGB root@test-node1";
-  test-node2 = testNode 2 "10.123.97.55" "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHB20Q+1Mu38pAuD58DiEyMitY6wufEFheQ+O/neFbej root@test-node2";
-  test-node3 = testNode 3 "10.123.135.218" "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIJIO7kEZdac+ekLgmGPRI9996osv5WofnmheN6Yex4S root@test-node3";
+  test-node1 = testNode 1 "10.123.58.148" "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAUGMZEgzVYKNuN+phswprrHvZdlFUImPuY6E+j/eS2t root@test-node1" null;
+  test-node2 = testNode 2 "10.123.97.55" "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID9nUfOplB87zEnD0Azx5L48Phlh6v+ynP2PAyikg78J root@test-node2" null;
+  test-node3 = testNode 3 "10.123.135.218" "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOZw+8+PJXcrfYw/0142Bg9C2WdjyFcV7yTi/fO/Hiue root@test-node3" null;
 }

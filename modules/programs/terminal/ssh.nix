@@ -27,7 +27,9 @@
           };
           "10.123.*.*" = {
             User = "shot";
-            IdentityFile = "~/.ssh/nixos";
+            # The post-quantum key first; ~/.ssh/nixos for what doesn't take
+            # it yet (rescue ISOs built before 2026-12, other services).
+            IdentityFile = [ "~/.ssh/nixos-pq" "~/.ssh/nixos" ];
             IdentitiesOnly = "yes";
           };
         };
