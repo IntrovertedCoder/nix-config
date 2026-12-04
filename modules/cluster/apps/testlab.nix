@@ -60,6 +60,11 @@
           ( umask 077; age -d -i "$AGE_IDENTITY" \
               "secrets/hostkeys/$nm.age" >"$dir/ssh_host_ed25519_key" )
           ssh-keygen -y -f "$dir/ssh_host_ed25519_key" >"$dir/ssh_host_ed25519_key.pub"
+          # ...and its post-quantum one, which sshd.nix keeps on /persistent
+          # directly (no symlink).
+          ( umask 077; age -d -i "$AGE_IDENTITY" \
+              "secrets/hostkeys/$nm-mldsa44.age" >"$dir/ssh_host_mldsa44_ed25519_key" )
+          cp "modules/cluster/hostkeys/$nm.pub" "$dir/ssh_host_mldsa44_ed25519_key.pub"
 
           # Its age identity (secrets/agekeys/<node>.age), what agenix decrypts
           # with (modules/fleet/age-identity.nix): on /persistent directly.

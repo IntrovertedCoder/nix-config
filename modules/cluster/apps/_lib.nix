@@ -16,8 +16,9 @@
   # lab) and 20530 (shot, e.g. as a tunnel's jump host).
   knownHosts = pkgs.writeText "cluster-known-hosts" (lib.concatMapStrings (n: let
     h = hosts.${n};
-    key = lib.concatStringsSep " " (lib.take 2 (lib.splitString " " h.hostKey));
-  in "${h.sshAddr} ${key}\n[${h.sshAddr}]:20530 ${key}\n") names);
+  in lib.concatMapStrings (k: let
+    key = lib.concatStringsSep " " (lib.take 2 (lib.splitString " " k));
+  in "${h.sshAddr} ${key}\n[${h.sshAddr}]:20530 ${key}\n") h.knownKeys) names);
 
   libText = /* bash */ ''
     # Run from the nix-config checkout: the apps build from the flake (.#...)

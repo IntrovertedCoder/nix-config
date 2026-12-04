@@ -1054,11 +1054,18 @@ in {
         owner = "shot";
         mode = "0400";
       };
-      # Every node's host key at its mesh address, so ssh checks it strictly.
-      programs.ssh.knownHosts = lib.mapAttrs (_: h: {
-        hostNames = [ "[fd9a:7af:74af:ff::${toString h.id}]:20530" ];
-        publicKey = h.hostKey;
-      }) hosts;
+      # Every node's pinned host keys (_hosts.nix knownKeys) at its mesh
+      # address, so ssh checks them strictly. ssh prefers a key type it
+      # already knows, so pinning only the post-quantum key makes it the one
+      # used.
+      programs.ssh.knownHosts = lib.listToAttrs (lib.concatLists (lib.mapAttrsToList (n: h:
+        lib.imap0 (i: key: {
+          name = "${n}-${toString i}";
+          value = {
+            hostNames = [ "[fd9a:7af:74af:ff::${toString h.id}]:20530" ];
+            publicKey = key;
+          };
+        }) h.knownKeys) hosts));
       # A burst of failed logins from another node (e.g. after a key change)
       # must never get it banned.
       services.fail2ban.ignoreIP = [ meshNet ];

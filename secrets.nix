@@ -52,5 +52,6 @@ in
 # any working node can rebuild a broken one.
 // builtins.listToAttrs (builtins.concatMap (name: [
   { name = "secrets/hostkeys/${name}.age"; value.publicKeys = [ shot ] ++ clusterKeys; }
+  { name = "secrets/hostkeys/${name}-mldsa44.age"; value.publicKeys = [ shot ] ++ clusterKeys; }
   { name = "secrets/agekeys/${name}.age"; value.publicKeys = [ shot ] ++ clusterKeys; }
 ]) (builtins.attrNames clusterHosts))

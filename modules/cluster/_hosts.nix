@@ -17,9 +17,20 @@ let
     # Test lab: the home-LAN side door (testLan below, DHCP reservation). The
     # real nodes: their management address (10.1.0.<lanId>).
     inherit sshAddr;
-    # SSH host key, pre-seeded at install from secrets/hostkeys/<name>.age so
-    # a reinstalled node keeps its identity.
+    # SSH host keys, pre-seeded at install from secrets/hostkeys/<name>.age
+    # (Ed25519) and <name>-mldsa44.age (post-quantum, ML-DSA-44 + Ed25519) so
+    # a reinstalled node keeps its identity. The Ed25519 one is also the
+    # node's admin key on its router VM (router.nix).
     inherit hostKey;
+    hostKeyPq = builtins.replaceStrings [ "\n" ] [ "" ]
+      (builtins.readFile (./hostkeys + "/test-node${toString id}.pub"));
+    # What other machines pin for this node (the cluster tool's mesh SSH,
+    # the workstation apps).
+    knownKeys = [
+      (builtins.replaceStrings [ "\n" ] [ "" ]
+        (builtins.readFile (./hostkeys + "/test-node${toString id}.pub")))
+      hostKey
+    ];
     # The node's agenix recipient (secrets.nix, modules/fleet/age-identity.nix):
     # its identity is pre-seeded at install from secrets/agekeys/<name>.age,
     # so it can decrypt agenix secrets on first boot.

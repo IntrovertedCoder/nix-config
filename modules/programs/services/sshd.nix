@@ -14,12 +14,36 @@
     ];
 
     users.users.shot.openssh.authorizedKeys.keys = [
+      # ~/.ssh/nixos: the original key, from anywhere. Still used by services
+      # on the current cluster; remove once they've moved to the key below.
       "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINdnAXOp0q2Ehf9KwXo2KXOD/UDnam7uyezYnUm1WdnA shot"
+      # ~/.ssh/nixos-pq: post-quantum (ML-DSA-44 + Ed25519, OpenSSH 10.6+),
+      # only from: the tailnet; the home LAN; the cluster's Trusted segment;
+      # the cluster mesh (`ssh -J` through a node, rescue installers reached
+      # through a tunnel); link-local (break-glass to a node's fe80::<lanId>,
+      # the router VM's management link).
+      ''from="${lib.concatStringsSep "," [
+        "100.64.0.0/10" "fd7a:115c:a1e0::/48"      # Tailscale
+        "10.123.0.0/16"                           # home LAN
+        "10.1.0.0/21" "fd9a:7af:74af:1::/64"      # cluster Trusted segment
+        "fd9a:7af:74af:ff::/64"                   # cluster mesh
+        "fe80::/10"                               # link-local
+      ]}" ${lib.removeSuffix "\n" (builtins.readFile ./shot-pq.pub)}''
     ];
 
     services.openssh = {
       enable = true;
       ports = [ 20530 ];
+      # The defaults plus a post-quantum host key (ML-DSA-44 + Ed25519). It
+      # lives on /persistent directly, so it is kept without a preservation
+      # symlink (which only appears at boot) and sshd-keygen makes it on the
+      # first switch. Cluster nodes get theirs pre-seeded at install, so the
+      # pinned keys in _hosts.nix match (cluster-testlab).
+      hostKeys = [
+        { type = "rsa"; bits = 4096; path = "/etc/ssh/ssh_host_rsa_key"; }
+        { type = "ed25519"; path = "/etc/ssh/ssh_host_ed25519_key"; }
+        { type = "mldsa44-ed25519"; path = "/persistent/etc/ssh/ssh_host_mldsa44_ed25519_key"; }
+      ];
       settings = {
         PasswordAuthentication = false;
         KbdInteractiveAuthentication = false;
