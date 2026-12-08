@@ -27,6 +27,7 @@ in {
           mini-nvim
           git-blame-nvim
           rainbow-delimiters-nvim
+          rustaceanvim
           (nvim-treesitter.withAllGrammars)
 
           (pkgs.vimUtils.buildVimPlugin {
