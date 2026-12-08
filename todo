@@ -1,8 +1,3 @@
-Firewall block all incoming connections unless allowed I don't care what firewall just securely:
-  Yggdrasil
-  i2p
-  reticulum?
-
 workstation:
   gui:
     eventually:
@@ -13,8 +8,6 @@ Lynis OpenVAS (network) vulnix (system) sbomnix
   nix run nixpkgs#vulnix -- --system
   nix run github:tiiuae/sbomnix#vulnxscan -- .#nixosConfigurations.vmtest.config.system.build.toplevel
 
-add "auto login sunshine" file
-
 nvd (nix visual diff, shows differences in packages)
 nix-diff (shows differences in files)
 
@@ -23,11 +16,3 @@ possible steam deck todo:
   Auto sign in, and start steam big picture
     https://wiki.nixos.org/wiki/Steam/en#Gamescope_Compositor_/_%22Boot_to_Steam_Deck%22
   add Plex HTPC app with controller support
-
-
-test on desktop:
-  Confirm flameshot works on multiple monitors
-  Confirm epic games work
-  Confirm wallpaper works fine
-  Confirm the mpd system service doesn't break upon reboot
-  Confirm the wallpaper changes correctly on thursday
