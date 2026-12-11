@@ -14,7 +14,7 @@
     users.users.shot= {
       isNormalUser = true;
       description = "shot";
-      extraGroups = [ "wheel" "networkmanager" "video" "audio" ];
+      extraGroups = [ "wheel" "networkmanager" "video" "audio" "dialout" ];
 
       hashedPassword = "$y$j9T$BNfZNKNNKEyCyPuAcAnUl/$VTC2fLWujyNvInhMvQip3AS13BP9nFyohzAE7qDzHP5";
     };
