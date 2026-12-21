@@ -1,7 +1,7 @@
 { ... }: {
   perSystem = { pkgs, lib, ... }: let
     cluster = import ./_lib.nix { inherit pkgs lib; };
-  in lib.mkIf pkgs.stdenv.isLinux {
+  in lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
     packages.cluster-check-access = cluster.mkApp {
       name = "cluster-check-access";
       text = /* bash */ ''

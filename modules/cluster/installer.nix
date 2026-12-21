@@ -212,6 +212,10 @@ in {
             tmux vim htop rsync jq                       # tmux: survive SSH drops
           ];
 
+          # The installer profile adds ZFS support; nothing here imports a
+          # pool. false is NixOS's default from 26.11 on (it warned until set).
+          boot.zfs.forceImportRoot = false;
+
           system.stateVersion = "26.05";
         })
       ];

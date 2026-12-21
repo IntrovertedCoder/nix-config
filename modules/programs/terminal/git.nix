@@ -9,9 +9,12 @@
     home-manager.users.shot = {
       home.packages = with pkgs; [
       ];
+      programs.delta = {
+        enable = true;
+        enableGitIntegration = true;
+      };
       programs.git = {
         enable = true;
-        delta.enable = true;
         settings = {
           user = {
             email = "NATrotnic@gmail.com";

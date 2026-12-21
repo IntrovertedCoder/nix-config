@@ -11,7 +11,10 @@ in {
     environment.systemPackages = with pkgs; [
     ];
     systemd.user.services.dbus-broker.serviceConfig.OOMScoreAdjust = -800;
-    programs.mangowc.enable = true;
+    # The mango input's module (it disables nixpkgs' programs.mango, and on
+    # 26.11 the old programs.mangowc alias with it), so the session and the
+    # home-manager config use the same mango build.
+    programs.mango.enable = true;
     hardware.graphics.enable = true;
     home-manager.users.shot = {
       imports = [

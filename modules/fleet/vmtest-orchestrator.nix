@@ -19,7 +19,7 @@
     # The agenix *CLI* (for `agenix -e secrets/foo.age`), distinct from
     # inputs.agenix.nixosModules.default above (which only decrypts at
     # boot). Only vmtest ever edits secrets, so only vmtest needs this.
-    environment.systemPackages = [ inputs.agenix.packages.${pkgs.system}.default ];
+    environment.systemPackages = [ inputs.agenix.packages.${pkgs.stdenv.hostPlatform.system}.default ];
 
     # fleet-update.service runs unattended (as `shot`, who's already in
     # `wheel` -- see modules/users/shot.nix) with no TTY and no polkit

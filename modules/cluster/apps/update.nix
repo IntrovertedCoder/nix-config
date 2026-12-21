@@ -1,7 +1,7 @@
 { ... }: {
   perSystem = { pkgs, lib, ... }: let
     cluster = import ./_lib.nix { inherit pkgs lib; };
-  in lib.mkIf pkgs.stdenv.isLinux {
+  in lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
     packages.elements-update = cluster.mkApp {
       name = "elements-update";
       runtimeInputs = [ pkgs.git pkgs.gnutar pkgs.jq ];

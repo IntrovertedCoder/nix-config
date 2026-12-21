@@ -112,7 +112,7 @@
       # journald only syncs non-critical messages every 5 min by default; a
       # power cut or hard reset would lose exactly the minutes before it.
       # (Crash records, core dumps and timer stamps persist via global.nix.)
-      services.journald.extraConfig = "SyncIntervalSec=30s";
+      services.journald.settings.Journal.SyncIntervalSec = "30s";
 
       # testlab.sh on the Proxmox host reads the VMs' IPs through the agent.
       services.qemuGuest.enable = host.test;

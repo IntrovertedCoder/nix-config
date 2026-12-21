@@ -9,7 +9,7 @@
             url = "https://dl.todesktop.com/200402kk4yak2og/linux/appImage/x64";
             sha256 = "c8f3b2bbb56ed37d1c2fb815b4d851e0083e073d07f038942571a615f828b845";
           };
-          appimageContents = pkgs.appimageTools.extractType2 { inherit pname version src; };
+          appimageContents = pkgs.appimageTools.extract { inherit pname version src; };
         in
         pkgs.appimageTools.wrapType2 {
           inherit pname version src;

@@ -211,7 +211,7 @@
         jq -n --argjson c "$values" '{cluster: $c}' > "$dest/flake.auto.tfvars.json"
       '';
     };
-  in lib.mkIf pkgs.stdenv.isLinux {
+  in lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
     devShells.default = pkgs.mkShell { packages = [ tofu ]; };
 
     # For cluster-update (modules/cluster/update.nix), on the nodes.

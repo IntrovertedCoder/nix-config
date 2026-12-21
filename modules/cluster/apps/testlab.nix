@@ -1,7 +1,7 @@
 { ... }: {
   perSystem = { pkgs, lib, config, ... }: let
     cluster = import ./_lib.nix { inherit pkgs lib; };
-  in lib.mkIf pkgs.stdenv.isLinux {
+  in lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
     packages.cluster-testlab = cluster.mkApp {
       name = "cluster-testlab";
       runtimeInputs = [ pkgs.age pkgs.nixos-anywhere pkgs.util-linux ];
