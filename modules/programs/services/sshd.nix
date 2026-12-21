@@ -36,17 +36,13 @@
     services.openssh = {
       enable = true;
       ports = [ 20530 ];
-      # The defaults plus a post-quantum host key (ML-DSA-44 + Ed25519),
-      # preserved like the others. The symlinks only appear at boot, so a
+      # hostKeys: NixOS's default since 26.11, RSA, Ed25519 and a post-quantum
+      # ML-DSA-44 + Ed25519 key, at the paths we had already chosen; all
+      # preserved. The symlinks only appear at boot, so a
       # change here goes in with `nh os boot` + reboot, not a switch (else
       # sshd-keygen makes a throwaway key on the RAM root). Cluster nodes get
       # theirs pre-seeded at install, so the pinned keys in _hosts.nix match
       # (cluster-testlab).
-      hostKeys = [
-        { type = "rsa"; bits = 4096; path = "/etc/ssh/ssh_host_rsa_key"; }
-        { type = "ed25519"; path = "/etc/ssh/ssh_host_ed25519_key"; }
-        { type = "mldsa44-ed25519"; path = "/etc/ssh/ssh_host_mldsa44_ed25519_key"; }
-      ];
       settings = {
         PasswordAuthentication = false;
         KbdInteractiveAuthentication = false;
