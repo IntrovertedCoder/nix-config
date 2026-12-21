@@ -85,6 +85,12 @@ in {
     # and 12-21 failed.
     system.installer.channel.enable = false;
 
+    # Hand freed blocks back to Ceph weekly. Without it, every self-build and
+    # garbage collection grows the vms pool for good: on 2026-12-21 one build
+    # took it from 14 to 21 GiB, the autoscaler split it from 32 to 128 PGs
+    # (BlueStore slow-ops warning), and a first trim freed 22 GiB.
+    services.fstrim.enable = true;
+
     nixpkgs.hostPlatform = "x86_64-linux";
     networking.hostName = "unifi-os";
     system.stateVersion = "26.05";
