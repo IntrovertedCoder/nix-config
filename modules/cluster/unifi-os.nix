@@ -135,7 +135,11 @@ in {
       "d ${homeData}/tmp 0755 uosserver uosserver -"
       "d ${homeData}/.config 0755 uosserver uosserver -"
       "d ${homeData}/.config/containers 0755 uosserver uosserver -"
-      "L+ ${homeData}/.config/containers/containers.conf - - - - /etc/containers/containers.conf"
+      # The installer leaves a user containers.conf; podman reads it on top of
+      # the system's (/etc/containers/containers.conf.d), so ours is empty.
+      # It was a link to /etc/containers/containers.conf until NixOS 26.11
+      # dropped that file for drop-ins: podman 6 refuses a dangling one.
+      "L+ ${homeData}/.config/containers/containers.conf - - - - ${pkgs.writeText "containers.conf" "# NixOS: settings are in /etc/containers/containers.conf.d\n"}"
       "L+ ${home} - - - - ${homeData}"
       # The supervisor calls /usr/bin/podman, with its own PATH
       "L+ /usr/bin/podman - - - - ${podman}/bin/podman"
