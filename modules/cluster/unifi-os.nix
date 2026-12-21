@@ -75,6 +75,16 @@ in {
   in {
     imports = [ "${modulesPath}/virtualisation/incus-virtual-machine.nix" ];
 
+    # No NixOS channel. The Incus image module bundles one (installer/cd-dvd/
+    # channel.nix): a full copy of nixpkgs, ~90k files, in every system
+    # generation, plus the channel profile made at birth. The console builds
+    # itself from the checkout the update sends in, never from a channel, and
+    # its 12 GiB ext4 root has only ~767k inodes: with two generations, the
+    # birth channel and each build's own nixpkgs source, it ran out of inodes
+    # ("No space left on device" at 47 % full) and the updates of 2026-12-14
+    # and 12-21 failed.
+    system.installer.channel.enable = false;
+
     nixpkgs.hostPlatform = "x86_64-linux";
     networking.hostName = "unifi-os";
     system.stateVersion = "26.05";
