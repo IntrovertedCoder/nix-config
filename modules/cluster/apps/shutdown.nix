@@ -19,7 +19,10 @@
         # parallel and while Ceph and Incus still have quorum -- the way
         # Incus does at shutdown (`incusd shutdown`), which remembers them as
         # running, so they start again at the next boot -- and only then do
-        # the nodes go down, all at once. The router VMs live on each node's
+        # the nodes go down, all at once. Incus's socket goes too: a
+        # timer asking Incus something (the healthchecks.io ping) woke a stopped
+        # daemon through it while another node was still stopping. The boot
+        # brings it back. The router VMs live on each node's
         # own disk and simply stop with it.
         #
         # For one node, a plain reboot (or cluster-deploy) is right instead:
@@ -39,7 +42,7 @@
         echo "== stopping every node's instances (they start again at boot)"
         pids=()
         for n in "''${NODES[@]}"; do
-          on "$n" 'systemctl stop incus-startup.service' & pids+=($!)
+          on "$n" 'systemctl stop incus-startup.service incus.service incus.socket' & pids+=($!)
         done
         rc=0
         for p in "''${pids[@]}"; do wait "$p" || rc=1; done
@@ -51,7 +54,7 @@
             echo "  ok  $(name "$n"): instances stopped, Incus down"
           fi
         done
-        [ "$rc" = 0 ] || { echo "not taking the nodes down: check the above (journalctl -u incus-startup)" >&2; exit 1; }
+        [ "$rc" = 0 ] || { echo "not taking the nodes down: check the above (journalctl -u incus-startup). To start them again, on each node: systemctl start incus.socket incus-startup" >&2; exit 1; }
 
         echo "== $action every node"
         for n in "''${NODES[@]}"; do on "$n" "systemctl $action" 2>/dev/null & done
