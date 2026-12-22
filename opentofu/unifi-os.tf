@@ -52,6 +52,9 @@ resource "incus_instance" "unifi_os" {
     # (br-trunk), not an Incus network, as one that can't migrate.
     "cluster.evacuate"    = "live-migrate"
     "security.secureboot" = "false" # NixOS's systemd-boot isn't signed
+    # Shutting a whole node down: Incus pulls the plug after 30 s by default,
+    # but the console may take its 123 s to stop (unifi-os.nix), plus the VM.
+    "boot.host_shutdown_timeout" = "180"
   }
 
   # The image only says what a new instance starts from; a newer birth image
