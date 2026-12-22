@@ -19,7 +19,7 @@
 #     buildMemory = "1536M";         # optional, "self": the build's MemoryMax
 #                                    # inside the instance (default 1536M; the
 #                                    # console's evaluation peaks at ~620 MB)
-#     checks  = { "<what>" = "<https://... or host:port>"; };
+#     checks  = { "<what>" = "<http(s)://... or host:port>"; };
 #                                    # what it offers, checked from the node
 #                                    # running it: any HTTP answer, or a TCP
 #                                    # connection
@@ -41,7 +41,8 @@ in {
     build = "self";
     checks = {
       "web UI" = "https://${infra}.10:11443/";
-      "device inform" = "${infra}.10:8080";
+      # Asks Network itself: the port alone is open even while it crashes.
+      "device inform" = "http://${infra}.10:8080/status";
     };
     net = true;  # UniFi's cloud access and its own updates
     backups = true;
