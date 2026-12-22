@@ -477,6 +477,12 @@
                   "$FLAKE#nixosConfigurations.$SELF.config.system.build.toplevel" 2>"$D/build.log"); then
                 break
               fi
+              # Refused by the config itself (versions.nix): waiting won't help.
+              if grep -q 'Failed assertions' "$D/build.log"; then
+                set_status failed "$rev"
+                problem "$rev doesn't build, so nothing is updated: $(sed -n '/Failed assertions/,$ s/^ *- //p' "$D/build.log" | paste -sd';' | cut -c1-900)"
+                exit 1
+              fi
               echo "$rev: not in vmtest's cache yet ($(grep -m1 -E 'error|will be built' "$D/build.log" || tail -1 "$D/build.log"))"
             else
               echo "couldn't fetch $repo"

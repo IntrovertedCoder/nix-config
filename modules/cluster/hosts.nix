@@ -5,6 +5,7 @@ in {
     modules = [
       self.nixosModules.global
       self.nixosModules.clusterNode
+      self.nixosModules.clusterVersions
       self.nixosModules.clusterTime
       self.nixosModules.clusterCeph
       self.nixosModules.clusterIncus
