@@ -164,7 +164,10 @@ in {
         ln -s ${uos}/share/portmap.json ${uos}/share/mounts.json .
 
         conf=/var/lib/uosserver/server.conf
-        [ -e $conf ] || echo "UOS_UUID=$(cat /proc/sys/kernel/random/uuid)" > $conf
+        # The id of a new console: random, but marked version 5 (the 15th
+        # character). Network refuses to start on the kernel's version 4
+        # ("Invalid uuid version - 4", found on a fresh cluster, 2026-12-22).
+        [ -e $conf ] || echo "UOS_UUID=$(sed 's/./5/15' /proc/sys/kernel/random/uuid)" > $conf
         set_key() {
           if grep -q "^$1=" $conf; then sed -i "s|^$1=.*|$1=$2|" $conf; else echo "$1=$2" >> $conf; fi
         }
