@@ -193,12 +193,16 @@
         # DNS (not only the one holding the gateway: a backup's broken DNS
         # would only show at the next failover), a name resolves through the
         # gateway, the internet answers, and the services network answers
-        # over IPv6 (the way Trusted reaches it: OVN's gateway, both ways).
+        # over IPv6 (the way Trusted reaches it: OVN's router, both ways).
+        # Asked at its transit address: a ping from outside to the gateway on
+        # the services side (<services>::1) gets no answer on a network made
+        # by a newer Incus. Its anti-spoofing rule also drops the reply, whose
+        # source is a services address (found on a fresh cluster, 2026-12-22).
         # Whether the router VM runs and holds the gateway is attention's.
         net-check)
           args 0
           own=${(import ./_lan.nix).segments.trusted.v4}.${toString (config.var.cluster.host.id + 1)}  # router.nix's routerIp
-          svc6=${(import ./_lan.nix).services.v6}::1
+          svc6=${(import ./_lan.nix).ovnUplink.v6}
           for dns in "$own this node's router" "$GATEWAY the gateway"; do
             if dig +time=3 +tries=2 +short A one.one.one.one "@''${dns%% *}" 2>/dev/null | grep -qE '^[0-9.]+$'; then
               echo "ok    DNS: ''${dns#* } (''${dns%% *}) resolves one.one.one.one"
@@ -206,8 +210,8 @@
           done
           if ping -c 2 -W 3 1.1.1.1 >/dev/null 2>&1; then echo "ok    internet: 1.1.1.1 answers a ping"
           else echo "FAIL  internet: no answer to a ping to 1.1.1.1"; fi
-          if ping -6 -c 2 -W 3 "$svc6" >/dev/null 2>&1; then echo "ok    services network: its gateway $svc6 answers (OVN)"
-          else echo "FAIL  services network: its gateway $svc6 doesn't answer (OVN, or the routers' way to it)"; fi
+          if ping -6 -c 2 -W 3 "$svc6" >/dev/null 2>&1; then echo "ok    services network: its router $svc6 answers (OVN)"
+          else echo "FAIL  services network: its router $svc6 doesn't answer (OVN, or the routers' way to it)"; fi
           ;;
 
         report)
