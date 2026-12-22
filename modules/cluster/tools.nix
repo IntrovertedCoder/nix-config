@@ -63,6 +63,7 @@
     text = /* bash */ ''
       NODES=(${lib.concatStringsSep " " (lib.attrNames hosts)})
       OSD_DISKS=(${lib.escapeShellArgs config.var.cluster.host.osdDisks})
+      BACKED_UP=(${lib.escapeShellArgs backedUp})
       # Which node's router holds the gateway, from its MAC in the neighbour
       # table (router.nix: LAN MACs end in the node id) -- no root. Ping first:
       # a stopped router's MAC lingers there as STALE, which looked alive.
@@ -164,6 +165,17 @@
           [ -e /run/mesh-fence/stale-ceph-client ] && echo "WARN  this node's kernel Ceph client is blocklisted (healing took its disks): reboot it before cluster restore"
           # update.nix: kept until this node updates fine or `cluster-update release`
           [ -r /var/lib/cluster-update-status/problem ] && echo "WARN  update: $(cat /var/lib/cluster-update-status/problem) (sudo cluster-update status)"
+          # This node's copies of the instances' backups (vm-debug's limits:
+          # copied daily, made weekly). Nothing fails when they stop coming.
+          for inst in "''${BACKED_UP[@]}"; do
+            if ! read -r copied _ newest 2>/dev/null <"/var/lib/unifi-backup-status/$inst"; then
+              echo "WARN  no copy of $inst's backups here yet ($inst-backup-copy; its first backup is made on Monday)"
+            elif [ $(( $(date +%s) - copied )) -gt 172800 ]; then
+              echo "WARN  last copied $inst's backups $(( ($(date +%s) - copied) / 86400 )) days ago (journalctl -u $inst-backup-copy)"
+            elif [ $(( $(date +%s) - newest )) -gt 691200 ]; then
+              echo "WARN  $inst's newest backup is from $(date -u -d "@$newest" +%F): its weekly backup hasn't run"
+            fi
+          done
           true
           ;;
 

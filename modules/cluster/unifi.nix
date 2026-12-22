@@ -20,8 +20,11 @@
     keep = 8;   # weekly: two months back
     incus = config.virtualisation.incus.package;
 
-    # Where the console keeps its auto-backups (the .unf files)
-    backups = "/var/lib/uosserver/home/.local/share/containers/storage/volumes/uosserver_var_lib_unifi/_data/backup/autobackup";
+    # Where the console keeps its auto-backups (the .unf files), inside its
+    # container: Ubiquiti's own link to Network's data. Not the volume behind
+    # it: UniFi OS 6 moved the data to another one, and the copies would have
+    # stopped without a failure (found 2026-12-22).
+    backups = "/usr/lib/unifi/data/backup";
 
     # The node the console runs on does it, once the console runs and no
     # update is moving or replacing it. Every node whose timer fires
@@ -60,13 +63,16 @@
     # The console's MongoDB is in its container, inside the VM, and the
     # container has its own mongo shell, run as the console's user.
     consoleUid = toString self.nixosConfigurations.unifi-os.config.users.users.uosserver.uid;
-    consoleSchedule = /* bash */ ''
-      ${waitForConsole}
+    consoleExec = /* bash */ ''
       console() {
-        incus exec unifi-os --cwd /tmp -- /run/current-system/sw/bin/runuser -u uosserver -- \
+        incus exec unifi-os -T --cwd /tmp -- /run/current-system/sw/bin/runuser -u uosserver -- \
           /run/current-system/sw/bin/env XDG_RUNTIME_DIR=/run/user/${consoleUid} \
           /usr/bin/podman exec -i uosserver "$@"
       }
+    '';
+    consoleSchedule = /* bash */ ''
+      ${waitForConsole}
+      ${consoleExec}
       # The backup task (what runs it) and super_mgmt (what the UI shows);
       # nothing, and a failure, unless the database answers.
       current() {
@@ -138,14 +144,16 @@
       unifi-os-backup-copy = {
         description = "Copy the UniFi OS console's backups to this node's disk";
         after = [ "incus.service" ];
-        path = [ incus pkgs.coreutils pkgs.findutils pkgs.gnused ];
+        path = [ incus pkgs.coreutils pkgs.findutils pkgs.gnused pkgs.gnutar ];
         serviceConfig.Type = "oneshot";
         script = /* bash */ ''
+          set -o pipefail   # a read cut off half way is no copy
+          ${consoleExec}
           incus info unifi-os >/dev/null 2>&1 </dev/null || { echo "no unifi-os instance"; exit 0; }
           dest=/persistent/backups/unifi-os
           tmp=$(mktemp -d /persistent/backups/.unifi-os.XXXXXX)
           trap 'rm -rf "$tmp"' EXIT
-          if incus file pull -r unifi-os${backups} "$tmp/" </dev/null \
+          if console tar -C ${backups} -cf - autobackup </dev/null | tar -xf - --no-same-owner -C "$tmp" \
              && [ -n "$(find "$tmp/autobackup" -name '*.unf' -print -quit)" ]; then
             rm -rf "$dest"; mv "$tmp/autobackup" "$dest"
             n=$(find "$dest" -name '*.unf' | wc -l)
@@ -156,8 +164,10 @@
             echo "$(date +%s) $n $(( ''${newest:-0} / 1000 ))" > /var/lib/unifi-backup-status/unifi-os
             echo "copied: $n backups"
           else
-            # Never replace the last good copy with nothing.
-            echo "no backups in the console yet (turn on auto backup in UniFi); kept the old copy"
+            # Never replace the last good copy with nothing. No failure (a new
+            # console makes its first one on Monday): cluster debug warns
+            # while a node has no recent copy (cluster-agent's attention).
+            echo "no backups read from the console (not running, or none made yet); kept the old copy, if any"
           fi
         '';
       };
