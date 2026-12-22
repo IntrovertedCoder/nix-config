@@ -271,7 +271,14 @@
         # ----------------------------------------------------------- last shutdown
         sec "Previous shutdown"
         if journalctl --list-boots --no-pager 2>/dev/null | awk '$1 == -1 {found=1} END {exit !found}'; then
-          if journalctl -b -1 --no-pager -o cat -n 40 2>/dev/null | grep -qE 'Journal stopped|Reached target .*(Power-Off|Reboot|Shutdown)|systemd-shutdown'; then
+          # A planned shutdown starts with logind's announcement, or at least
+          # gets as far as systemd stopping the journal's flush to disk. Not
+          # the journal's last lines: hundreds more follow, and the very last
+          # ones ("Journal stopped") come after /var/log is gone and are never
+          # saved, so looking there called every clean reboot a crash.
+          if { journalctl -b -1 --no-pager -o cat SYSLOG_IDENTIFIER=systemd-logind
+               journalctl -b -1 --no-pager -o cat _PID=1 UNIT=systemd-journal-flush.service JOB_TYPE=stop
+             } 2>/dev/null | grep -E 'The system will (reboot|power off|halt)|System is (rebooting|powering down|halting)|^Stopping Flush Journal' >/dev/null; then
             say "clean"
           else
             say "no clean shutdown recorded"

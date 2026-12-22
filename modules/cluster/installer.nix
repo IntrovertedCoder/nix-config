@@ -98,7 +98,7 @@ in {
                 mkdir -p "$mnt/log" "$mnt/persistent"
                 if mount -o ro,subvol=log "$root" "$mnt/log" 2>/dev/null; then
                   c journalctl --directory="$mnt/log/journal" --list-boots --no-pager
-                  echo "--- last 100 lines of its last boot (a clean shutdown ends with 'Journal stopped'):"
+                  echo "--- last 100 lines of its last boot (a clean shutdown ends in units stopping and unmounting; a crash just stops):"
                   c journalctl --directory="$mnt/log/journal" -b 0 -n 100 --no-pager -o short-iso
                   echo "--- errors in its last boot:"
                   c journalctl --directory="$mnt/log/journal" -b 0 -p err -n 40 --no-pager -o short-iso
