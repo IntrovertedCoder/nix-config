@@ -6,8 +6,8 @@
       name = "cluster-rebuild";
       runtimeInputs = [  ];
       text = /* bash */ ''
-        # Rebuild one cluster node whose boot disk died (or was wiped), keeping its
-        # OSD disks, and rejoin it to Ceph and Incus. Run from a workstation while
+        # Rebuild one cluster node whose boot disk died (or was wiped), or a whole
+        # replaced machine, and rejoin it to Ceph and Incus. Run from a workstation while
         # the node is booted into the installer (USB stick, or the test lab's ISO):
         #
         #   nix run .#cluster-rebuild -- test-node3
@@ -17,7 +17,7 @@
         # 2. reinstall the boot disk only (pre-seeded host key), wait for the mesh
         #    and for mesh SSH to the other nodes (what the `cluster` tool uses)
         # 3. Ceph: replace its mon, restore its mgr, re-activate its OSDs from the
-        #    intact disks, wait for HEALTH_OK
+        #    intact disks, or make them anew on blank ones; wait for HEALTH_OK
         # 4. Incus: remove the dead member, join again with a fresh token
         #
         # Every step checks before acting and the script stops at the first problem.
@@ -178,10 +178,10 @@
           echo "  ok  mgr.$target started"
         fi
 
-        step "Ceph: OSDs from the intact disks"
+        step "Ceph: OSDs"
         found=$(on "$T" "ceph-volume lvm list --format json | jq -r 'to_entries[] | \"\(.key) \(.value[0].tags[\"ceph.osd_fsid\"]) \(.value[0].devices | join(\",\"))\"'")
-        [ -n "$found" ] || die "no Ceph OSD volumes found on $target's disks -- were they wiped? (use cluster replace-osd for a dead OSD disk)"
         while read -r id fsid devs; do
+          [ -n "$id" ] || continue
           if [[ " $expected_osds " != *" $id "* ]]; then
             die "found osd.$id on $devs, but $target should only have: $expected_osds -- wrong disks in this node?"
           fi
@@ -190,10 +190,43 @@
           on "$T" "ceph-volume lvm activate --no-tmpfs --no-systemd $id $fsid >/dev/null && systemctl start ceph-osd-$id" </dev/null
           echo "  ok  osd.$id re-activated from $devs"
         done <<<"$found"
+
+        # OSDs with no volume here: a replaced machine, or new disks in it. Each
+        # is made again under its old id on its disk in osdDisks, and Ceph
+        # refills it from the other nodes. (cluster replace-osd can't: it wants
+        # every other OSD up, and here both of the node's are gone.) Only on a
+        # disk with nothing at all on it, never by wiping one, and only with
+        # every OSD of the other nodes up, as they hold the data now.
+        heal_secs=900
+        osd_disks=$(nix eval --raw ".#nixosConfigurations.$target.config.var.cluster.host.osdDisks" --apply 'builtins.concatStringsSep " "' 2>/dev/null)
+        read -r -a disks <<<"$osd_disks"
+        k=-1
         for id in $expected_osds; do
-          grep -q "^$id " <<<"$found" || echo "  !!  osd.$id not found on $target -- its disk may be dead: cluster replace-osd"
+          k=$((k + 1)); disk=''${disks[$k]}
+          grep -q "^$id " <<<"$found" && continue
+          down=$(on "$CTRL" "ceph osd dump -f json | jq -r --argjson mine '[''${expected_osds// /,}]' '.osds[] | select(.up == 0) | .osd | select(. as \$o | \$mine | index(\$o) | not)'" </dev/null) \
+            || die "can't read the other nodes' OSD state"
+          [ -z "$down" ] || die "osd.$id has to be made anew, but OSDs on other nodes are down too ($(tr '\n' ' ' <<<"$down")) -- fix those first"
+          on "$T" "test -b $disk" </dev/null || die "osd.$id: its disk $disk isn't in $target -- fix osdDisks in modules/cluster/_hosts.nix"
+          on "$T" "s=\$(wipefs -n $disk) && [ -z \"\$s\" ] && [ \"\$(lsblk -nro NAME $disk | wc -l)\" = 1 ]" </dev/null \
+            || die "osd.$id: no Ceph volume for it, but its disk $disk isn't blank. Look at what's on it (lsblk -f); if it can go: ceph-volume lvm zap --destroy $disk on $target, then run this again"
+          echo "  ..  osd.$id: making it anew on the blank $disk"
+          on "$T" bash -euo pipefail -s <<EOF
+        ceph osd destroy $id --yes-i-really-mean-it
+        rm -rf /var/lib/ceph/osd/ceph-$id
+        ceph-volume lvm prepare --objectstore bluestore --no-systemd --osd-id $id --data $disk >/dev/null
+        fsid=\$(cat /var/lib/ceph/osd/ceph-$id/fsid)
+        ceph-volume lvm deactivate $id \$fsid >/dev/null
+        ceph-volume lvm activate --no-tmpfs --no-systemd $id \$fsid >/dev/null
+        sync
+        systemctl start ceph-osd-$id
+        ceph osd in $id
+        EOF
+          echo "  ok  osd.$id made anew"
+          heal_secs=86400   # refilling a real disk takes hours
         done
-        wait_for 900 "Ceph HEALTH_OK" "$CTRL" 'ceph health | grep -q HEALTH_OK'
+        [ "$heal_secs" = 900 ] || echo "  ..  Ceph is refilling the new disks from the other nodes (watch: ceph -s)"
+        wait_for "$heal_secs" "Ceph HEALTH_OK" "$CTRL" 'ceph health | grep -q HEALTH_OK'
         # HEALTH_OK alone can hide a missing OSD: after 10 min down Ceph marks it out
         # and re-replicates without it (seen in testing). Check each one is up and in.
         for id in $expected_osds; do
