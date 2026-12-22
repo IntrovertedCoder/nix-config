@@ -39,6 +39,24 @@
           on "$n" true 2>/dev/null || { echo "$(name "$n") doesn't answer: shut the others down one at a time instead" >&2; exit 1; }
         done
 
+        # VMs first, while every Incus is up: one takes longer to stop than
+        # the containers, and by then the other nodes' daemons were gone, and
+        # the database's majority with them. The console had shut down after
+        # 38 s, but its node couldn't record that and hung on for 5 minutes
+        # (seen in testing). `incus stop` notes them as stopped on purpose;
+        # noted as running again, they start at the next boot like the rest.
+        echo "== stopping the VMs"
+        on "''${NODES[0]}" bash -uo pipefail -s <<'EOF' || { echo "not taking the nodes down: a VM didn't stop (incus list)" >&2; exit 1; }
+        vms=$(incus list -f csv -c nts </dev/null | awk -F, '$2 == "VIRTUAL-MACHINE" && $3 == "RUNNING" {print $1}') || exit 1
+        rc=0
+        for v in $vms; do
+          if incus stop "$v" --timeout 180 </dev/null && incus config set "$v" volatile.last_state.power=RUNNING </dev/null; then
+            echo "  ok  $v stopped"
+          else rc=1; fi
+        done
+        exit $rc
+        EOF
+
         echo "== stopping every node's instances (they start again at boot)"
         pids=()
         for n in "''${NODES[@]}"; do
