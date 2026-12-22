@@ -56,6 +56,7 @@
       ceph                                       # ceph, rbd
       config.virtualisation.incus.clientPackage  # incus
       frr                                        # vtysh
+      ovn                                        # ovn-nbctl
       config.services.chrony.package             # chronyc
       config.systemd.package                     # systemctl, journalctl
     ];
@@ -273,6 +274,19 @@
             $2 == "BLOCKED" && $3 == "Needs updating to newer version" {
               print "incus: member " $1 " waits for its update to a newer Incus (another member runs it already)"; next }
             $2 != "ONLINE" {print "incus: member " $1 " is " $2}'
+          # OVN's whole chain: bump a counter in the Northbound database and
+          # wait until northd has saved it to the Southbound one and every
+          # node's ovn-controller has applied it. Existing traffic flows on
+          # without northd, so nothing else notices when it can't save
+          # (2026-12-21: a new OVN on the old database schema).
+          nb="${lib.concatMapStringsSep "," (h: "tcp:[fd9a:7af:74af:ff::${toString h.id}]:6641") (lib.attrValues hosts)}"
+          if ! timeout 20 ovn-nbctl -voff --db="$nb" --wait=hv sync >/dev/null 2>&1; then
+            if timeout 10 ovn-nbctl -voff --db="$nb" --wait=sb sync >/dev/null 2>&1; then
+              echo "ovn: a node's ovn-controller doesn't apply network changes (journalctl -u ovn-controller on each node)"
+            else
+              echo "ovn: network changes aren't saved: no working northd or no database quorum (journalctl -u ovn-northd -u ovn-schema on each node)"
+            fi
+          fi
           # The same rule as elements-health's (_instance-down.nix)
           incus list -f json 2>/dev/null | jq -r '.[] | ${instanceDown}
             | "incus: instance \(.name) should be running but is \(.status) on \(.location) (cluster vm-debug \(.name))"' || true
@@ -723,15 +737,16 @@
       }
 
       # ------------------------------------------------------------------ selftest
-      # Does what the house uses work, right now? Read-only: nothing is
-      # failed over or crashed (those drills stay by hand, the design doc's
-      # Test plan). One line per check, "<where>: ok|FAIL  <what>", and
+      # Does what the house uses work, right now? Changes nothing (but OVN's
+      # sync counter): nothing is failed over or crashed (those drills stay
+      # by hand, the design doc's Test plan). One line per check, "<where>: ok|FAIL  <what>", and
       # exit 1 on any FAIL. The weekly update runs it before and after each
       # node (update.nix); only FAIL lines that weren't there before stop it.
       #   each node     its network (net-check), and the FAIL lines of its
       #                 attention list (debug's; not the WARNs: "no hardware
       #                 report yet" is normal just after a boot)
-      #   cluster       Ceph, the Incus members, instances that should run
+      #   cluster       Ceph, the Incus members, whether OVN applies changes,
+      #                 instances that should run
       #   each instance in _instances.nix that runs: what it offers
       #                 (service-check), and its internet and DNS from inside
       #                 where the table says net
@@ -756,7 +771,7 @@
           return 1
         fi
         e=$(ctl summary 2>&1 || true)
-        if [ -z "$e" ]; then say cluster "ok    Ceph HEALTH_OK, every Incus member online, every instance that should run runs"
+        if [ -z "$e" ]; then say cluster "ok    Ceph HEALTH_OK, every Incus member online, OVN applies changes, every instance that should run runs"
         else while IFS= read -r n; do
           case $n in
             # mid-roll, not a failure (summary, above)

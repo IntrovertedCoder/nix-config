@@ -18,6 +18,13 @@
   # once, on the first node -- so a rebuilt node can't start a second cluster.
   # (cluster-rebuild removes the dead node's old Raft membership first.)
   #
+  # A new OVN release can bring new database schemas, and northd can't save
+  # its changes into the old ones (26.03 -> 26.09, 2026-12-21: it retried 300
+  # times a second, and no network change got through). Nodes update one at a
+  # time, so: a northd newer than the databases waits, while the nodes still
+  # on the old OVN keep theirs running; and ovn-schema converts the databases
+  # on the last node to update, once every ovn-controller is the new one too.
+  #
   # The networks themselves (the transit uplink and the services network)
   # are Incus objects, declared in OpenTofu (opentofu/cluster.tf).
   #
@@ -66,6 +73,76 @@
         RestartSec = 5;
       };
     };
+
+    # The two databases, as "<nb|sb> <database> <remotes>" for the loops below.
+    dbs = [ "nb OVN_Northbound ${remotes 6641}" "sb OVN_Southbound ${remotes 6642}" ];
+    schemaLib = /* bash */ ''
+      DBS=(${lib.escapeShellArgs dbs})
+      schema() { echo "${ovn}/share/ovn/ovn-$1.ovsschema"; }
+      # The schema version this node's OVN brings, and the live database's
+      # (fails without a leader to ask).
+      pkg_version()  { ovsdb-tool schema-version "$(schema "$1")"; }
+      live_version() { ovsdb-client -voff --timeout=10 get-schema-version "$3" "$2" 2>/dev/null; }
+      older() { [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | sort -V | head -n1)" = "$1" ]; }
+    '';
+
+    northd = pkgs.writeShellApplication {
+      name = "ovn-northd-when-ready";
+      runtimeInputs = [ ovs pkgs.coreutils ];
+      text = schemaLib + /* bash */ ''
+        said=""
+        for x in "''${DBS[@]}"; do
+          read -r -a db <<<"$x"
+          want=$(pkg_version "''${db[0]}")
+          until live=$(live_version "''${db[@]}") && [ -n "$live" ] && ! older "$live" "$want"; do
+            msg="waiting: ''${db[1]} has schema ''${live:-unknown (no leader answers)}, this OVN needs $want (ovn-schema converts it once every node runs this OVN)"
+            [ "$msg" = "$said" ] || echo "$msg"
+            said=$msg
+            sleep 5
+          done
+        done
+        exec ${ovn}/bin/ovn-northd "$@"
+      '';
+    };
+
+    ovnSchema = pkgs.writeShellApplication {
+      name = "ovn-schema";
+      runtimeInputs = [ ovs ovn pkgs.coreutils ];
+      text = schemaLib + /* bash */ ''
+        NODES=(${lib.concatStringsSep " " (lib.attrNames hosts)})
+        nbctl() { ovn-nbctl -voff --timeout=10 --db="${remotes 6641}" "$@"; }
+
+        # Say in the Northbound database which schemas this node's OVN brings.
+        # Until there's a leader (a node alone, or not bootstrapped), wait.
+        mine="$(pkg_version nb)/$(pkg_version sb)"
+        until nbctl set NB_Global . external_ids:elements-schema-${name}="$mine" 2>/dev/null; do sleep 10; done
+        echo "this node's OVN brings schemas $mine (NB/SB)"
+
+        for n in "''${NODES[@]}"; do
+          theirs=$(nbctl --if-exists get NB_Global . external_ids:elements-schema-"$n" | tr -d '"')
+          if [ "$theirs" != "$mine" ]; then
+            echo "$n has ''${theirs:-not said}: the last node to update converts the databases"
+            exit 0
+          fi
+        done
+
+        for x in "''${DBS[@]}"; do
+          read -r -a db <<<"$x"
+          want=$(pkg_version "''${db[0]}")
+          live=$(live_version "''${db[@]}")
+          # Never back to an older schema: that would drop columns.
+          if ! older "$live" "$want"; then echo "''${db[1]}: schema $live, nothing to do"; continue; fi
+          copy=/var/lib/ovn/before-convert-''${db[0]}-$live.db
+          ( umask 077; ovsdb-client -voff --timeout=60 backup "''${db[2]}" "''${db[1]}" > "$copy.new" )
+          mv "$copy.new" "$copy"
+          echo "''${db[1]}: converting schema $live to $want (copy of the old one: $copy)"
+          ovsdb-client -voff --timeout=60 convert "''${db[2]}" "$(schema "''${db[0]}")"
+          live=$(live_version "''${db[@]}")
+          [ "$live" = "$want" ] || { echo "''${db[1]} still has schema $live" >&2; exit 1; }
+          echo "''${db[1]}: now $live"
+        done
+      '';
+    };
   in {
     config = {
       virtualisation.vswitch.enable = true;
@@ -85,7 +162,7 @@
         wants = [ "ovn-nb.service" "ovn-sb.service" ];
         serviceConfig = {
           ExecStart = lib.concatStringsSep " " [
-            "${ovn}/bin/ovn-northd"
+            (lib.getExe northd)
             "--ovnnb-db=${remotes 6641}" "--ovnsb-db=${remotes 6642}"
             "--unixctl=/run/ovn/ovn-northd.ctl"
             "-vconsole:info -vsyslog:off -vfile:off"
@@ -157,6 +234,20 @@
           RestartSec = 5;
           # Room for the wait on the Northbound database above.
           TimeoutStartSec = 180;
+        };
+      };
+
+      # Not a boot dependency: with no quorum it waits, and northd with it.
+      systemd.services.ovn-schema = {
+        description = "Convert the OVN databases once every node runs this OVN";
+        environment = runDirs;
+        wantedBy = [ "multi-user.target" ];
+        after = [ "ovn-nb.service" "ovn-sb.service" "ovn-controller.service" ];
+        wants = [ "ovn-nb.service" "ovn-sb.service" ];
+        serviceConfig = {
+          ExecStart = lib.getExe ovnSchema;
+          Restart = "on-failure";
+          RestartSec = 60;
         };
       };
 
