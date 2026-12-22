@@ -6,8 +6,8 @@
     };
 
     networking.nameservers = [
-      "1.1.1.1#cloudfalre-dns.com"
-      "1.0.0.1#cloudfalre-dns.com"
+      "1.1.1.1#cloudflare-dns.com"
+      "1.0.0.1#cloudflare-dns.com"
     ];
 
     services.resolved = {
