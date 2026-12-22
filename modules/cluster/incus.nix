@@ -145,8 +145,8 @@
     # controller) answered with the same MAC and IP as their healed
     # copies, and sent traffic once the mesh came back (seen in testing).
     # So when no other node has answered a ping over the mesh for 45 s --
-    # before healing can start (about 80 s: 20 s offline + 60 s threshold)
-    # -- take this node's Incus instances off the network and kill them.
+    # before healing starts (60 s after the last heartbeat at the earliest;
+    # Incus looks once a minute) -- take this node's Incus instances off the network and kill them.
     # They're frozen on Ceph by then anyway. Pings test the path Ceph and
     # Incus actually use: an FRR that stopped answering doesn't count as a
     # cut unless the routes are gone too. The routers aren't Incus
@@ -178,15 +178,34 @@
     # which `cluster restore` refuses on and `cluster debug` reports
     # (tools.nix), as it refuses while any disk is still mapped.
     #
+    # The same goes for a node whose mesh is fine but whose Incus daemon
+    # hangs: the others hear no heartbeat and heal its instances while the
+    # originals run on (2026-12-22, daemon frozen: two containers ran twice
+    # from about 80 s on). Incus means to prevent that by pinging the member
+    # first, but incusd has no `ping` on its PATH here, so everyone looks
+    # dead. Don't add it: a node whose boot disk died answers that ping from
+    # its rescue installer (same mesh address), and would never be healed.
+    # So, in two steps:
+    # 1. The daemon hasn't answered its own socket for 10 s: kill it, once.
+    #    systemd starts it again, the instances never notice, and its start
+    #    puts healing off until things settle. (Not left to step 2's
+    #    question: with the database leader hung, the peers' Incus only
+    #    said Offline after 45 s, seen in testing.)
+    # 2. A peer, asked over Incus's own API with this member's certificate,
+    #    says it's Offline, healing is armed, and the last heartbeat was 45 s
+    #    ago: fence as above. The fence lifts when the daemon answers again;
+    #    if it still hangs after 3 minutes (healing is through by then), it's
+    #    killed again, every 3 minutes.
+    #
     # Armed only once a peer has answered this boot, so a node booting
     # alone (a staged start) is left alone. A node whose two peers both
     # die does fence, harmlessly: no quorum anywhere, its disks are frozen.
     systemd.services.mesh-fence = {
-      description = "Take this node's Incus instances off the network when it's cut off from the mesh";
+      description = "Fence this node's Incus instances when it's cut off from the mesh or its Incus hangs";
       wantedBy = [ "multi-user.target" ];
       after = [ "mesh-online.service" "incus.service" ];
       path = with pkgs; [
-        iputils iproute2 util-linux procps coreutils gnugrep gnused gawk jq
+        iputils iproute2 util-linux procps coreutils gnugrep gnused gawk jq curl
         cfg.package config.systemd.package
       ];
       serviceConfig = {
@@ -215,8 +234,56 @@
           [ -z "$(ls /sys/bus/rbd/devices)" ] && ls -d /sys/kernel/debug/ceph/*.client* >/dev/null 2>&1
         }
 
-        fence() {
-          echo "no peer has answered over the mesh for 45 s: fencing"
+        # Seconds since the last heartbeat the cluster got from this node, if
+        # that makes it Offline and healing is on; fails otherwise, or when
+        # no peer's Incus answers (then nobody can heal either).
+        silent_for() {
+          local p m seen
+          for p in $peers; do
+            m=$(peer_api "$p" "cluster/members/$me") || continue
+            [ "$(jq -r .metadata.status <<<"$m")" = Offline ] || return 1
+            [ "$(peer_api "$p" "" | jq -r '.metadata.config["cluster.healing_threshold"] // "0"')" != 0 ] || return 1
+            # "No heartbeat for 25s (2026-12-22 05:05:01 +0000)"
+            seen=$(jq -r .metadata.message <<<"$m" | sed -n 's/.*(\(.*\)).*/\1/p')
+            seen=$(date -d "$seen" +%s) || return 1
+            echo $(( $(date +%s) - seen ))
+            return 0
+          done
+          return 1
+        }
+        peer_api() {  # the certificate is what lets us in; the mesh is trusted
+          curl -skf --max-time 4 --cert /var/lib/incus/server.crt --key /var/lib/incus/server.key \
+            "https://[$1]:8443/1.0/$2"
+        }
+
+        instances_here() {
+          pgrep -f '^\[lxc monitor\]' >/dev/null || pgrep --cgroup /system.slice/incus.service qemu-system >/dev/null
+        }
+
+        # Neither asks a stopped daemon: its socket would start it.
+        daemon_hangs() {  # "/" is a fixed answer, without the cluster database
+          systemctl is-active --quiet incus.service \
+            && ! curl -sf -o /dev/null --max-time 3 --unix-socket /var/lib/incus/unix.socket http://incus/
+        }
+        daemon_answers() {
+          systemctl is-active --quiet incus.service && timeout 5 incus query /1.0 </dev/null >/dev/null 2>&1
+        }
+
+        # Kill a hung daemon; systemd starts a new one (Restart=on-failure,
+        # KillMode=process: the instances stay). SIGQUIT first: Go then
+        # leaves every goroutine's stack in the journal, to see why it hung.
+        kick_daemon() {
+          local pid
+          pid=$(systemctl show incus.service -p MainPID --value)
+          [ "$pid" != 0 ] || return 0
+          kill -QUIT "$pid" || true
+          sleep 1
+          # Gone by itself: its number isn't incus.service's any more
+          if [ "$(systemctl show incus.service -p MainPID --value)" = "$pid" ]; then kill -KILL "$pid" || true; fi
+        }
+
+        fence() {  # fence <why>
+          echo "$1: fencing"
           touch "$fenced"; : > "$pending"; rm -f "$moved"
           systemctl stop incus-autostart-recover.service || true
           # 1. Off the network. Containers: every link inside their
@@ -279,14 +346,18 @@
           echo "armed: a peer answers over the mesh"
         fi
         last_ok=$(date +%s); back_since=$last_ok; stale_seen=0
+        hung_since="" kicked=0   # when the daemon stopped answering; when it was last killed
         while true; do
           if reach; then
             last_ok=$(date +%s)
-            if [ -e "$fenced" ]; then
-              rm -f "$fenced"; back_since=$last_ok
-              echo "a peer answers again: starting what the fence killed, where healing didn't move it"
+            if [ ! -e "$fenced" ] && instances_here && silent=$(silent_for) && [ "$silent" -ge 45 ]; then
+              fence "the cluster has had no heartbeat from this node's Incus for $silent s"
             fi
-            if [ -s "$pending" ]; then
+            if [ -e "$fenced" ] && daemon_answers; then
+              rm -f "$fenced"; back_since=$last_ok
+              echo "a peer and this node's Incus answer: starting what the fence killed, where healing didn't move it"
+            fi
+            if [ -s "$pending" ] && [ ! -e "$fenced" ]; then
               if [ $(( last_ok - back_since )) -lt 600 ]; then
                 restart_killed
               else
@@ -302,7 +373,18 @@
               systemctl reboot
             fi
           elif [ ! -e "$fenced" ] && [ $(( $(date +%s) - last_ok )) -ge 45 ]; then
-            fence
+            fence "no peer has answered over the mesh for 45 s"
+          fi
+          if daemon_hangs; then
+            now=$(date +%s); hung_since=''${hung_since:-$now}
+            if { [ $kicked = 0 ] && [ ! -e "$fenced" ] && [ $((now - hung_since)) -ge 10 ]; } \
+               || { [ -e "$fenced" ] && [ $((now - $(stat -c %Y "$fenced"))) -ge 180 ] && [ $((now - kicked)) -ge 180 ]; }; then
+              echo "this node's Incus hasn't answered for $((now - hung_since)) s: restarting it"
+              kicked=$now
+              kick_daemon
+            fi
+          elif [ -n "$hung_since" ] && daemon_answers; then
+            echo "Incus answers again"; hung_since="" kicked=0
           fi
           # The flag for cluster restore / cluster debug: stale for two checks
           # in a row (a client also lingers a moment after a normal unmap).
