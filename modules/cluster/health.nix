@@ -12,68 +12,6 @@
   flake.nixosModules.clusterHealth = { config, lib, pkgs, ... }: let
     report = "/run/cluster-health/report.txt";
     space = "/run/cluster-health/space.txt";
-    room = "/run/cluster-health/room";       # hwcheck -> snapshot-prune
-    pruned = "/run/cluster-health/pruned";   # snapshot-prune's last removal, for the report
-
-    # Snapshots use the room a disk failure doesn't need, and give it back.
-    # A node within `margin` points of the level a disk failure still fits
-    # under (hwcheck's "keep the node under N%", the room file) removes the
-    # cluster's oldest automatic snapshot -- one with an expiry -- never the
-    # newest of a volume or instance, never one taken by hand (no expiry).
-    # One removal per 30 min cluster-wide (a time in Ceph): Ceph frees a
-    # snapshot in the background, and the next report has to see it first.
-    # For a test: PRUNE_MARGIN (points), PRUNE_WAIT (s), PRUNE_ONLY (owner).
-    snapshotPrune = pkgs.writeShellApplication {
-      name = "cluster-snapshot-prune";
-      runtimeInputs = with pkgs; [ jq coreutils config.virtualisation.incus.package ceph ];
-      text = /* bash */ ''
-        margin=''${PRUNE_MARGIN:-3}
-        wait=''${PRUNE_WAIT:-1800}
-        [ -s ${room} ] || { echo "no space report yet (cluster-hwcheck)"; exit 0; }
-        [ $(( $(date +%s) - $(stat -c %Y ${room}) )) -lt 1800 ] || { echo "the space report is over 30 min old"; exit 0; }
-        read -r now keep < ${room}
-        start=$((keep - margin))
-        if [ "$now" -lt "$start" ]; then
-          echo "this node's Ceph disks: ''${now}%; snapshots are removed from ''${start}% (a disk failure fits under ''${keep}%)"; exit 0
-        fi
-        last=$(timeout 20 rados -p important -N health get snapshot-prune - 2>/dev/null || echo 0)
-        if [ $(( $(date +%s) - ''${last:-0} )) -lt "$wait" ]; then
-          echo "''${now}% (from ''${start}%), but a snapshot went less than $((wait / 60)) min ago: waiting for Ceph to free it"; exit 0
-        fi
-
-        ceph_pools=$(incus query '/1.0/storage-pools?recursion=1' | jq -c '[.[] | select(.driver == "ceph") | .name]')
-        cands=$(
-          {
-            for pool in $(jq -r '.[]' <<<"$ceph_pools"); do
-              for v in $(incus query "/1.0/storage-pools/$pool/volumes/custom?recursion=1" | jq -r '.[].name'); do
-                incus query "/1.0/storage-pools/$pool/volumes/custom/$v/snapshots?recursion=1" \
-                  | jq -c --arg pool "$pool" --arg v "$v" '.[] | {kind: "volume", pool: $pool, owner: $v,
-                      name: (.name | split("/") | last), created: .created_at, expires: .expires_at}'
-              done
-            done
-            incus query '/1.0/instances?recursion=2' | jq -c --argjson cp "$ceph_pools" '.[]
-              | select(.expanded_devices.root.pool as $p | $cp | index($p)) | .name as $i
-              | (.snapshots // [])[] | {kind: "instance", owner: $i,
-                  name: (.name | split("/") | last), created: .created_at, expires: .expires_at}'
-          } | jq -s -c --arg only "''${PRUNE_ONLY:-}" '
-              [.[] | select(.expires != null and (.expires | startswith("0001") | not))
-                   | select($only == "" or .owner == $only)]
-              | group_by(.kind + "/" + (.pool // "") + "/" + .owner)
-              | map(sort_by(.created) | .[:-1]) | add // [] | sort_by(.created)'
-        )
-        pick=$(jq -c '.[0] // empty' <<<"$cands")
-        if [ -z "$pick" ]; then
-          echo "''${now}% (from ''${start}%), but every automatic snapshot left is the newest of its volume or instance"; exit 0
-        fi
-        IFS=$'\t' read -r kind pool owner name created expires < <(jq -r '[.kind, (.pool // "-"), .owner, .name, .created, .expires] | @tsv' <<<"$pick")
-        if [ "$kind" = volume ]; then incus storage volume snapshot delete "$pool" "$owner" "$name"
-        else incus snapshot delete "$owner" "$name"; fi
-        date +%s > "$RUNTIME_DIRECTORY/t" && timeout 20 rados -p important -N health put snapshot-prune "$RUNTIME_DIRECTORY/t" || true
-        msg="$(date -u '+%F %H:%M') $owner's snapshot $name (taken ''${created%T*}, due to expire ''${expires%T*}): this node's Ceph disks were at ''${now}%, removal starts at ''${start}%"
-        echo "$msg" > ${pruned}
-        echo "removed $msg"
-      '';
-    };
 
     # This node's Ceph disks: how full they are, and how full they'd be after
     # a failure. Each node holds one copy of everything in a 3-copy pool, so:
@@ -114,7 +52,6 @@
                | ($near * $left / $h.kb * 100 | floor) as $keep
                | (if ($mine | length) == 2 then "the other" else "the others" end) as $rest
                | "say\tif one of its disks failed: \($rest) \($after | fill) (a disk failure fits while the node stays under \($keep)%)",
-                 "room\t\($now * 100 | floor)\t\($keep)",
                  (select($after >= $near) | "WARN\tif one of this node's Ceph disks failed, its data would leave \($rest) \($after | fill) (Ceph warns at \($near | pc)%) -- keep the node under \($keep)% (now \($now | pc)%): free space or add disks")
              else "say\tonly one disk of this node is in: if it failed, nothing would move onto another of its disks" end),
             ([$pgs.pg_stats[] | {b: (.stat_sum.num_bytes / 1024), pool: $poolName[.pgid | split(".")[0]],
@@ -306,13 +243,8 @@
         if tree=$(cj osd df tree) && dump=$(cj osd dump) && pgs=$(cj pg ls) \
            && ceph_space=$(printf '%s\n' "$tree" "$dump" "$pgs" | jq -nr --arg me "$HOST" -f ${cephSpace}); then
           while IFS=$'\t' read -r kind text; do
-            case $kind in
-              say) say "$text" ;;
-              room) printf '%s\n' "''${text//$'\t'/ }" > ${room} ;;   # for snapshot-prune: "<now %> <keep under %>"
-              *) space_flag "$kind" "$text" ;;
-            esac
+            if [ "$kind" = say ]; then say "$text"; else space_flag "$kind" "$text"; fi
           done <<<"$ceph_space"
-          [ -s ${pruned} ] && say "last snapshot removed for space: $(cat ${pruned})"
         else
           say "Ceph doesn't answer (no quorum?) -- cluster debug's cluster-wide part says why"
         fi
@@ -395,28 +327,12 @@
       serviceConfig = {
         Type = "oneshot";
         ExecStart = lib.getExe hwcheck;
-        ExecStartPost = [
-          "${pkgs.coreutils}/bin/chgrp cluster-read ${report} ${space}"
-          # right after each check, from its fresh space report
-          "-${config.systemd.package}/bin/systemctl start --no-block cluster-snapshot-prune.service"
-        ];
+        ExecStartPost = "${pkgs.coreutils}/bin/chgrp cluster-read ${report} ${space}";
         UMask = "0027";
         Nice = 10;
       };
     };
 
-    systemd.services.cluster-snapshot-prune = {
-      description = "Remove the oldest automatic snapshot when Ceph space runs short";
-      after = [ "cluster-hwcheck.service" "incus.service" ];
-      unitConfig.ConditionPathExists = room;
-      serviceConfig = {
-        Type = "oneshot";
-        ExecStart = lib.getExe snapshotPrune;
-        ExecStartPost = "-${pkgs.coreutils}/bin/chgrp cluster-read ${pruned}";
-        RuntimeDirectory = "cluster-snapshot-prune";
-        UMask = "0027";
-      };
-    };
     systemd.timers.cluster-hwcheck = {
       wantedBy = [ "timers.target" ];
       timerConfig = {
