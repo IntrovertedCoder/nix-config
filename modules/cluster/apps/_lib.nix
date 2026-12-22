@@ -54,12 +54,20 @@
     INST_SSH=(-i "$KEY" -o BatchMode=yes -o ConnectTimeout=8 -o "UserKnownHostsFile=$_TMP/installer_known_hosts"
               -o StrictHostKeyChecking=no -o LogLevel=ERROR)
     declare -A INST_HOST INST_PORT
+    # Each node's own LAN address, the direct way in from a workstation at
+    # home. The test lab's NODES addresses can lead through Tailscale instead,
+    # even a relay: 1 MB/s per node, hours for an install (found 2026-12-22).
+    declare -A LAN_IP=(${lib.concatMapStringsSep " " (n: "[${n}]=10.1.0.${toString hosts.${n}.lanId}") names})
 
     # installer_find <name=ip>: is it on an installer, and where? Sets
     # INST_HOST/INST_PORT for it (opening a tunnel if needed); fails if not found.
     installer_find() {
       local n=$1 nm id=0 i=0 e other port sock
       nm=$(name "$n")
+      # By name too: 10.1.0.x may be some other machine on another network.
+      if [ "$(ssh "''${INST_SSH[@]}" "root@''${LAN_IP[$nm]}" 'test -d /iso && uname -n' 2>/dev/null)" = "$nm-installer" ]; then
+        INST_HOST[$nm]=''${LAN_IP[$nm]}; INST_PORT[$nm]=22; return 0
+      fi
       if ssh "''${INST_SSH[@]}" "root@$(ip "$n")" 'test -d /iso' 2>/dev/null; then
         INST_HOST[$nm]=$(ip "$n"); INST_PORT[$nm]=22; return 0
       fi
