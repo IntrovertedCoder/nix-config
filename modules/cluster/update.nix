@@ -454,6 +454,18 @@
           echo "tofu: $TOFU_RESULT"
         }
 
+        # The boot menu entry that starts <system>, or nothing. By what's in
+        # it, not its name: NixOS 26.11 names entries after a hash of their
+        # contents (nixos-<sha256>.conf, before: nixos-generation-<n>.conf),
+        # and a rewritten entry gets a new name, so bootctl's "Current Entry"
+        # can be one that's gone.
+        boot_entry() {
+          local e
+          for e in /boot/loader/entries/*.conf; do
+            if grep -qF "init=$1/init " "$e" 2>/dev/null; then basename "$e"; return 0; fi
+          done
+        }
+
         cmd_run() {
           local repo rev target cookie master start=$SECONDS
           mkdir -p "$D"
@@ -531,14 +543,15 @@
           # new one crashes (panic=10 restarts it) or is reset, the node comes
           # back on this one, and resume sees the wrong system: failed, the
           # lock held, and a problem report.
-          cur=$(bootctl status 2>/dev/null | sed -n 's/^ *Current Entry: //p')
-          new="nixos-generation-$(readlink /nix/var/nix/profiles/system | sed -E 's/^system-([0-9]+)-link$/\1/').conf"
-          if [ -n "$cur" ] && [ "$cur" != "$new" ] && [ -e "/boot/loader/entries/$new" ] \
+          cur=$(boot_entry "$(readlink -f /run/booted-system)")
+          new=$(boot_entry "$target")
+          if [ -n "$cur" ] && [ -n "$new" ] && [ "$cur" != "$new" ] \
              && bootctl set-default "$cur" && bootctl set-oneshot "$new"; then
             echo "== booting $new once; $cur stays the default until it's healthy"
           else
             bootctl set-default "" 2>/dev/null || true
-            echo "== couldn't arrange a one-time boot ($cur, $new): the new system is the default straight away"
+            echo "== couldn't arrange a one-time boot (''${cur:-no entry for the running system}, ''${new:-no entry for the new one}): the new system is the default straight away"
+            discord --urgent "$SELF: updating to $rev without a way back: couldn't arrange a one-time boot, so if the new system crashes it won't fall back (journalctl -u cluster-update)"
           fi
           echo "== moving running VMs away"
           vms_away
