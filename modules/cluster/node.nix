@@ -91,8 +91,12 @@
         "net.ipv4.conf.all.arp_announce" = 2;
       };
 
+      # The tailnet is the way in from outside, by SSH and nothing else. No
+      # ping either: `tailscale ping <node>` works without the firewall.
+      var.nftFirewall.interfaces.tailscale0.allowedTCPPorts = config.services.openssh.ports;
+
       # Ceph, Incus cluster traffic and OVN all ride the mesh.
-      var.nftFirewall.trustedInterfaces = [ "tailscale0" ] ++ host.ring;
+      var.nftFirewall.trustedInterfaces = host.ring;
 
       # `ssh -J` through a node (to another node, or to a node stuck in its
       # rescue installer) needs TCP forwarding, which sshd.nix turns off.
