@@ -504,7 +504,15 @@
     # The trunk becomes a bridge shared by the trunk NIC and the router's LAN
     # tap (later also OVN's uplink and test client instances). The node
     # itself has no address on it.
-    systemd.network.netdevs."20-br-trunk".netdevConfig = { Kind = "bridge"; Name = "br-trunk"; };
+    # No multicast snooping: with no querier on the LAN, the bridge forgets a
+    # group once its members' reports age out, and after a router failover
+    # it dropped the IPv6 neighbour solicitations for the new master's
+    # addresses (found 2026-12-21). A querier isn't worth it at home scale;
+    # flooding the little multicast there is costs nothing.
+    systemd.network.netdevs."20-br-trunk" = {
+      netdevConfig = { Kind = "bridge"; Name = "br-trunk"; };
+      bridgeConfig.MulticastSnooping = false;
+    };
     systemd.network.networks = {
       "20-br-trunk" = {
         matchConfig.Name = "br-trunk";
