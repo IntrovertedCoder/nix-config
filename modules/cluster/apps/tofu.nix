@@ -274,12 +274,12 @@
           [ "$type" = virtual-machine ] || { echo "_instances.nix, $inst: only VM images are built so far" >&2; exit 1; }
           echo "== $inst: building its birth image ($alias)"
           meta=$(nix build --no-link --print-out-paths ".#nixosConfigurations.$sys.config.system.build.metadata")
-          data=$(nix build --no-link --print-out-paths ".#nixosConfigurations.$sys.config.system.build.qemuImage")
+          data=$(nix build --no-link --print-out-paths ".#nixosConfigurations.$sys.config.system.build.repartImage")
           NIX_SSHOPTS="''${SSH_OPTS[*]}" nix copy --no-check-sigs --to "ssh-ng://root@$(ip "$node")" "$meta" "$data"
           # An image Incus already has (the same build, imported before
           # without the alias) only gets the alias: a second import of it fails.
           on "$node" bash -euo pipefail -s <<EOF
-        m=\$(echo $meta/tarball/*.tar.xz); d=$data/nixos.qcow2
+        m=\$(echo $meta/tarball/*.tar.xz); d=\$(echo $data/*.qcow2)
         fp=\$(cat "\$m" "\$d" | sha256sum | cut -d' ' -f1)
         incus image alias delete $alias </dev/null 2>/dev/null || true
         if incus image info "\$fp" </dev/null >/dev/null 2>&1; then
