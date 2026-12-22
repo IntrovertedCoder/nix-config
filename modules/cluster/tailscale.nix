@@ -27,6 +27,16 @@
   # secrets.nix), a freshly installed node joins the tailnet on its own at
   # first boot -- it decrypts the secret with its pre-seeded host key. Until
   # the file exists, login stays manual (the command above).
+  #
+  # DNS away from home: every node offers the tailnet a route to the routers'
+  # ad-blocking DNS (_lan.nix tailnetDns), and Tailscale uses one node at a
+  # time, moving to another when it goes offline. The route needs approving,
+  # by hand per node or in the tailnet policy, so a rebuilt node needs nothing:
+  #
+  #   "autoApprovers": { "routes": { "10.91.0.1/32": ["tag:cluster"] } },
+  #
+  # Devices only use it once the address is a global nameserver there (DNS
+  # page, with "Override DNS servers").
   flake.nixosModules.clusterTailscale = { config, lib, ... }: let
     oauthSecret = ../../secrets/tailscale-cluster-oauth.age;
     haveOauth = builtins.pathExists oauthSecret;
@@ -53,7 +63,10 @@
         # No exit-node routing -- the router VMs take that job later. SSH
         # off explicitly, not just left out: the setting persists in
         # /var/lib/tailscale, and nodes from before this had it on.
-        extraSetFlags = lib.mkForce [ "--ssh=false" ];
+        extraSetFlags = lib.mkForce [
+          "--ssh=false"
+          "--advertise-routes=${(import ./_lan.nix).tailnetDns}/32"
+        ];
       }
       (lib.mkIf haveOauth {
         authKeyFile = config.age.secrets.tailscale-cluster-oauth.path;

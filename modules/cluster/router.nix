@@ -450,6 +450,9 @@
           # addresses (its gateway and DNS), not at the router's other legs.
           chain input {
             type filter hook input priority filter - 10; policy accept;
+            # Except the tailnet's DNS (_lan.nix), which the nodes pass on
+            # from their own Trusted addresses.
+            iifname "trusted" ip daddr ${lan.tailnetDns} meta l4proto { tcp, udp } th dport 53 accept
             ${lib.concatStrings (lib.mapAttrsToList (seg: s: ''
               iifname "${seg}" ip daddr 10.0.0.0/8 ip daddr != ${lan.v4net s} drop
               iifname "${seg}" ip6 daddr ${ula} ${lib.optionalString (s.v6 != null) "ip6 daddr != ${s.v6}::/64 "}drop

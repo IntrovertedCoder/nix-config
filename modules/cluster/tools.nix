@@ -192,7 +192,7 @@
         # ok/FAIL lines (cluster selftest): this node's own router answers
         # DNS (not only the one holding the gateway: a backup's broken DNS
         # would only show at the next failover), a name resolves through the
-        # gateway, the internet answers, and the services network answers
+        # gateway and through the address the tailnet uses (tailscale.nix), the internet answers, and the services network answers
         # over IPv6 (the way Trusted reaches it: OVN's router, both ways).
         # Asked at its transit address: a ping from outside to the gateway on
         # the services side (<services>::1) gets no answer on a network made
@@ -203,7 +203,7 @@
           args 0
           own=${(import ./_lan.nix).segments.trusted.v4}.${toString (config.var.cluster.host.id + 1)}  # router.nix's routerIp
           svc6=${(import ./_lan.nix).ovnUplink.v6}
-          for dns in "$own this node's router" "$GATEWAY the gateway"; do
+          for dns in "$own this node's router" "$GATEWAY the gateway" "${(import ./_lan.nix).tailnetDns} the tailnet's address"; do
             if dig +time=3 +tries=2 +short A one.one.one.one "@''${dns%% *}" 2>/dev/null | grep -qE '^[0-9.]+$'; then
               echo "ok    DNS: ''${dns#* } (''${dns%% *}) resolves one.one.one.one"
             else echo "FAIL  DNS: ''${dns#* } (''${dns%% *}) doesn't resolve one.one.one.one"; fi

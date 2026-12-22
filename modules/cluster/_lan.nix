@@ -52,6 +52,12 @@ in {
   v4pool = s: router: "${base s}.${toString router}.1 - ${base s}.${toString router}.254";
   v4reserved = s: host: "${base s}.4.${toString host}";
 
+  # The routers' DNS for devices on the tailnet: every node offers a route to
+  # this one address (tailscale.nix). The master router's on transit, not the
+  # Trusted gateway: a laptop at home that accepts the route would otherwise
+  # reach its own gateway through Tailscale.
+  tailnetDns = "10.91.0.1";
+
   # The Incus OVN network for services (ovn.nix, cluster-ovn-bootstrap),
   # behind OVN's router. That router's uplink address on the transit VLAN is
   # pinned, so the routers can route the services network to it statically.
