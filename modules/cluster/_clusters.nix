@@ -8,6 +8,10 @@
 #
 #   live          its nodes exist. false: they build (vmtest too), but the
 #                 apps refuse to touch them and `ssh <node>` isn't set up
+#   alwaysOn      it's meant to be up: it pings healthchecks.io and updates
+#                 itself every week. false, for one that's only started when
+#                 there's something to try: no pings, so no alerts while it's
+#                 off, and it updates when told to (nix run .#elements-update)
 #   label         names it in alerts: healthchecks.io's <label>-health and
 #                 <label>-space, Discord messages, the router's DHCP hostname
 #   wanMac        the one MAC its routers show upstream (router.nix). Two
@@ -25,16 +29,23 @@
 #   CLUSTER=elements nix run .#cluster-deploy
 let
   all = import ./_hosts.nix;
+  instances = import ./_instances.nix;
   hostsOf = c: removeAttrs all
     (builtins.filter (n: all.${n}.cluster != c) (builtins.attrNames all));
 
+  # Its instances (_instances.nix), the same way.
+  instancesOf = c: removeAttrs instances
+    (builtins.filter (i: !(builtins.elem c (instances.${i}.clusters or [ "elements" ]))) (builtins.attrNames instances));
+
   settings = {
     # Three nested VMs on osmium's Proxmox, for trying things. It stands in
-    # for the real cluster until that is live; then it gives up the label
-    # and the tailnet route (label = "lab"; tailnetRoute = false;), which
-    # the check below insists on.
+    # for the real cluster until that is live; then it's off unless
+    # wanted, and gives up the label and the tailnet route: alwaysOn = false;
+    # label = "lab"; tailnetRoute = false; (the check below insists on the
+    # last two). It runs only the instances _instances.nix gives it.
     lab = {
       live = true;
+      alwaysOn = true;
       label = "elements";
       wanMac = "02:74:af:00:00:01";
       tailnetRoute = true;
@@ -45,6 +56,7 @@ let
     # first one is about to be installed.
     elements = {
       live = false;
+      alwaysOn = true;
       label = "elements";
       wanMac = "02:74:af:00:00:02";
       tailnetRoute = true;
@@ -64,4 +76,4 @@ in
   assert !(clash "wanMac" (map (s: s.wanMac) live));
   assert !(clash "tailnetRoute (only one may have true)"
     (map (_: "true") (builtins.filter (s: s.tailnetRoute) live)));
-  builtins.mapAttrs (name: s: s // { inherit name; hosts = hostsOf name; }) settings
+  builtins.mapAttrs (name: s: s // { inherit name; hosts = hostsOf name; instances = instancesOf name; }) settings

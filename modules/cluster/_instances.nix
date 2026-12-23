@@ -23,18 +23,23 @@
 #                                    # what it offers, checked from the node
 #                                    # running it: any HTTP answer, or a TCP
 #                                    # connection
+#     clusters = [ "lab" ... ];      # which clusters run it (_clusters.nix);
+#                                    # left out: only the real one, so the
+#                                    # lab stays small
 #     net     = true;                # it needs the internet: cluster selftest
 #                                    # checks a ping and a name from inside
 #     backups = true;                # every node copies its backups
 #   };                               # (unifi.nix); vm-debug checks their age
 #
-# The OpenTofu side (its devices, limits, volumes) stays in opentofu/.
+# The OpenTofu side (its devices, limits, volumes) stays in opentofu/: *.tf
+# there is for every cluster, opentofu/<cluster>/*.tf for that one only.
 let
   infra = (import ./_lan.nix).segments.infra.v4;
 in {
   # The UniFi controller: UniFi OS Server (unifi-os.nix, opentofu/unifi-os.tf).
   # Its address follows unifi-os.tf's hwaddr: :0a is infra .10.
   unifi-os = {
+    clusters = [ "lab" "elements" ];
     system = "unifi-os";
     type = "virtual-machine";
     update = "auto";

@@ -97,7 +97,7 @@
         printf '%s\n' "seen from ${name}:" "$out" | hc "$check"
       '';
     };
-  in lib.mkIf shared {
+  in lib.mkIf (shared && config.var.cluster.settings.alwaysOn) {
     age.secrets.cluster-healthchecks-ping-key.file = ../../${secret};
 
     systemd.services.cluster-healthchecks = {

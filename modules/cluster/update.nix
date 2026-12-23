@@ -57,7 +57,7 @@
     urgentShared = sharedWith "secrets/discord-urgent-webhook.age";
     # The instances the update brings current after the nodes (_instances.nix):
     # "<name> <system> <build> <build memory>" each
-    table = import ./_instances.nix;
+    table = config.var.cluster.settings.instances;
     autoInstances = lib.mapAttrsToList (n: i: "${n} ${i.system} ${i.build} ${i.buildMemory or "1536M"}")
       (lib.filterAttrs (_: i: i.update == "auto") table);
     manualInstances = lib.attrNames (lib.filterAttrs (_: i: i.update != "auto") table);

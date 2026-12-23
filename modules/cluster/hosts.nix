@@ -32,7 +32,7 @@ in {
           inherit (clusters.${host.cluster}) hosts;   # only its own cluster's nodes
         };
         # Weekly, an hour after vmtest's update (update.nix, _schedule.nix).
-        var.cluster.autoUpdate.enable = true;
+        var.cluster.autoUpdate.enable = clusters.${host.cluster}.alwaysOn;
       }
     ] ++ lib.optional host.test self.nixosModules.clusterTestAccess;
   }) hosts;

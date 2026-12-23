@@ -44,7 +44,7 @@
           # main's _instances.nix), as the last node will want them; "self"
           # ones build their own from the bundle's checkout.
           mkdir "$_TMP/main" && git archive main | tar -x -C "$_TMP/main"
-          table=$(nix eval --json --impure --expr "import $_TMP/main/modules/cluster/_instances.nix")
+          table=$(nix eval --json --impure --expr "(import $_TMP/main/modules/cluster/_clusters.nix).$CLUSTER.instances")
           insts=()
           for sys in $(jq -r '.[] | select(.update == "auto" and .build == "cache") | .system' <<<"$table"); do
             insts+=("$(nix build --no-link --print-out-paths "$flake#nixosConfigurations.$sys.config.system.build.toplevel")")

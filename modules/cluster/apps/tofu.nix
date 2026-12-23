@@ -208,6 +208,8 @@
         mkdir -p "$dest"
         find "$dest" -maxdepth 1 \( -name '*.tf' -o -name '*.tfvars.json' \) -delete
         cp "$src"/opentofu/*.tf "$dest/"
+        # ...and what only this cluster runs
+        if [ -d "$src/opentofu/$cluster" ]; then cp "$src/opentofu/$cluster"/*.tf "$dest/"; fi
         jq -n --argjson c "$values" '{cluster: $c}' > "$dest/flake.auto.tfvars.json"
       '';
     };
@@ -265,7 +267,7 @@
         # ---- to the node: the runner (OpenTofu and the provider), then
         # the birth images it lacks, then this checkout's files
         NIX_SSHOPTS="''${SSH_OPTS[*]}" nix copy --no-check-sigs --to "ssh-ng://root@$(ip "$node")" ${runner}
-        births=$(nix eval --json --impure --expr "import $PWD/modules/cluster/_instances.nix" \
+        births=$(nix eval --json --impure --expr "(import $PWD/modules/cluster/_clusters.nix).$CLUSTER.instances" \
           | jq -r 'to_entries[] | "\(.key) \(.value.system) \(.value.type)"')
         while read -r inst sys type; do
           [ -n "$inst" ] || continue

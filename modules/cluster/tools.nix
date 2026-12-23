@@ -11,21 +11,23 @@
     (lib.removeSuffix "\n" (builtins.readFile settings.meshKey.pub))
   ];
 
-  # From the instance table (_instances.nix): what `cluster vm-debug
-  # <instance>` checks an instance offers, from the node it asks: a URL (any
-  # HTTP answer counts) or a host:port (a TCP connection)...
-  instances = import ./_instances.nix;
-  services = lib.mapAttrs (_: i: i.checks) (lib.filterAttrs (_: i: i ? checks) instances);
-  serviceCases = lib.concatStringsSep "\n" (lib.mapAttrsToList (inst: checks:
-    "${inst}) " + lib.concatStringsSep "; " (lib.mapAttrsToList (what: target:
-      "${if builtins.match "https?://.*" target != null then "check_url" else "check_tcp"} ${lib.escapeShellArg what} ${lib.escapeShellArg target}"
-    ) checks) + " ;;") services);
-  # ...and whose backups every node copies (unifi.nix, <instance>-backup-copy):
-  # vm-debug checks those copies are recent.
-  backedUp = lib.attrNames (lib.filterAttrs (_: i: i.backups or false) instances);
-  # ...and every instance, for `cluster selftest`: "<name>=1" when it needs
-  # the internet (net), "<name>=0" when not.
-  selftestInstances = lib.mapAttrsToList (n: i: "${n}=${if i.net or false then "1" else "0"}") instances;
+  # From the cluster's instance table (_instances.nix, _clusters.nix):
+  fromTable = instances: rec {
+    # What `cluster vm-debug
+    # <instance>` checks an instance offers, from the node it asks: a URL (any
+    # HTTP answer counts) or a host:port (a TCP connection)...
+    services = lib.mapAttrs (_: i: i.checks) (lib.filterAttrs (_: i: i ? checks) instances);
+    serviceCases = lib.concatStringsSep "\n" (lib.mapAttrsToList (inst: checks:
+      "${inst}) " + lib.concatStringsSep "; " (lib.mapAttrsToList (what: target:
+        "${if builtins.match "https?://.*" target != null then "check_url" else "check_tcp"} ${lib.escapeShellArg what} ${lib.escapeShellArg target}"
+      ) checks) + " ;;") services);
+    # ...and whose backups every node copies (unifi.nix, <instance>-backup-copy):
+    # vm-debug checks those copies are recent.
+    backedUp = lib.attrNames (lib.filterAttrs (_: i: i.backups or false) instances);
+    # ...and every instance, for `cluster selftest`: "<name>=1" when it needs
+    # the internet (net), "<name>=0" when not.
+    selftestInstances = lib.mapAttrsToList (n: i: "${n}=${if i.net or false then "1" else "0"}") instances;
+  };
 
   # Two programs, installed on every cluster node (Bash `${...}` is written
   # `''${...}` inside these Nix strings):
@@ -47,7 +49,10 @@
   # from the same packages the services run, so e.g. the incus client always
   # matches the daemon.
 
-  mkAgent = { pkgs, config }: let inherit (config.var.cluster) hosts; in pkgs.writeShellApplication {
+  mkAgent = { pkgs, config }: let
+    inherit (config.var.cluster) hosts;
+    inherit (fromTable config.var.cluster.settings.instances) serviceCases backedUp;
+  in pkgs.writeShellApplication {
     name = "cluster-agent";
     runtimeInputs = with pkgs; [
       coreutils gnugrep gawk gnused jq util-linux procps iproute2 iputils curl
@@ -433,6 +438,7 @@
 
   mkCluster = { pkgs, config, agent }: let
     inherit (config.var.cluster) hosts;
+    inherit (fromTable config.var.cluster.settings.instances) backedUp selftestInstances;
     # For replace-osd's root step, run through sudo (which resets PATH).
     rootTools = with pkgs; [ coreutils ceph lvm2 util-linux config.systemd.package ];
   in pkgs.writeShellApplication {
