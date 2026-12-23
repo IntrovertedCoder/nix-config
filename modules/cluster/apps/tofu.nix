@@ -186,17 +186,17 @@
     # node, from its own checkout). Builds nothing: the instances' images
     # aren't OpenTofu's (the app imports birth images itself, below).
     #
-    #   elements-tofu-prepare <checkout> <workdir>
+    #   elements-tofu-prepare <checkout> <workdir> <cluster>
     prepare = pkgs.writeShellApplication {
       name = "elements-tofu-prepare";
       runtimeInputs = [ pkgs.jq pkgs.coreutils pkgs.findutils ];
       # nix comes from the caller's system (its daemon's version).
       text = /* bash */ ''
-        src=$1 dest=$2
+        src=$1 dest=$2 cluster=$3
         # The cluster's plan (opentofu/cluster.tf): members and their node ids,
         # the transit VLAN and ring MTU (same on every node), and the subnets.
         values=$(nix eval --json --impure --expr "let
-            hosts = import $src/modules/cluster/_hosts.nix;
+            hosts = (import $src/modules/cluster/_clusters.nix).$cluster.hosts;
             l = import $src/modules/cluster/_lan.nix;
             h = builtins.head (builtins.attrValues hosts);
           in {
@@ -260,7 +260,7 @@
         [ -n "$node" ] || { echo "no node answers over SSH" >&2; exit 1; }
 
         # ---- the .tf files and the values from this checkout's flake
-        ${lib.getExe prepare} "$PWD" "$_TMP/up"
+        ${lib.getExe prepare} "$PWD" "$_TMP/up" "$CLUSTER"
 
         # ---- to the node: the runner (OpenTofu and the provider), then
         # the birth images it lacks, then this checkout's files

@@ -1,9 +1,10 @@
-# Cluster members as plain data -- the one place hardware differs between
-# the test cluster and the real one. Modules never hardcode an interface
+# Every cluster's nodes as plain data -- the one place hardware differs between
+# the test cluster and the real one. (What differs between the clusters as a
+# whole is in _clusters.nix.) Modules never hardcode an interface
 # name or disk path; they read it from here. (The leading underscore keeps
 # import-tree from loading this as a flake module; hosts.nix imports it.)
 #
-# `id` drives every derived address: mesh loopback fd9a:7af:74af:ff::<id>,
+# `id`, 1-3 within its cluster, drives every derived address: mesh loopback fd9a:7af:74af:ff::<id>,
 # OpenFabric NET 49.0001.0000.0000.000<id>.00.
 let
   # A host's post-quantum age recipient (secrets/recipients/<name>.pub).
@@ -12,6 +13,7 @@ let
 
   testNode = id: sshAddr: hostKey: previousHostKey: rec {
     inherit id;
+    cluster = "lab";   # which cluster it belongs to (_clusters.nix)
     test = true;
     # Where the workstation apps (nix run .#cluster-*) reach the node as root.
     # Test lab: the home-LAN side door (testLan below, DHCP reservation). The
@@ -52,10 +54,10 @@ let
     # a macvtap on `wan` instead.
     wanPci = null;
     # VLAN IDs on the trunk. The test lab's only need to avoid VLAN 30 (the
-    # test WAN) and the home network's VLANs; the real cluster uses its own.
+    # test WAN) and the home network's VLANs; the real cluster uses its own (below).
     vlans = { trusted = 31; iot = 32; guest = 33; transit = 34; };
     ringMtu = 1500;          # real Thunderbolt links run 65520
-    # One per cluster -- the real cluster gets its own (uuidgen).
+    # One per cluster (uuidgen).
     cephFsid = "6b1f3c2e-0d7a-4f43-9c1e-7a52e1d0b9a4";
     # 2 OSDs in a ~10 GB VM; the 4 GiB default per OSD doesn't fit.
     osdMemoryTarget = 1536 * 1024 * 1024;
@@ -65,8 +67,55 @@ let
       "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_test-node${toString id}-osd-b"
     ];
   };
+  # The real nodes: three Minisforum MS-01s, the same but for the disks (read
+  # off the machines 2026-12-23). The PCI addresses, and the NIC names made
+  # from them, can move when a card is added or the BIOS changes: check them
+  # again after the BIOS update, before the install.
+  realNode = name: { id, lanId, hostKey, bootDisk, osdDisks }: rec {
+    inherit id lanId hostKey bootDisk osdDisks;
+    cluster = "elements";
+    test = false;
+    sshAddr = "10.1.0.${toString lanId}";
+    hostKeyPq = builtins.replaceStrings [ "\n" ] [ "" ]
+      (builtins.readFile (./hostkeys + "/${name}.pub"));
+    knownKeys = [ hostKeyPq ];
+    ageKey = ageRecipient name;
+    # Thunderbolt: the kernel numbers these links in the order they come up,
+    # so they're named by controller (mesh.nix).
+    ring = [ "en05" "en06" ];
+    ringPci = { en05 = "0000:00:0d.2"; en06 = "0000:00:0d.3"; };
+    ringMtu = 65520;
+    wan = "enp87s0";             # I226-V, passed through to the router VM
+    wanPci = "0000:57:00.0";     # the same port; alone in its IOMMU group
+    trunk = "enp90s0";           # I226-LM, the port Intel AMT also answers on
+    # Not 1, 30 or 252 (in use on the home network, whose switches carry
+    # Trusted upstairs), nor the lab's. As the subnets: 10.1, 10.2, 10.3, 10.91.
+    vlans = { trusted = 101; iot = 102; guest = 103; transit = 191; };
+    cephFsid = "2083aa3f-134c-4757-8b7b-17ab0b51e59f";
+  };
+  inland = serial: "/dev/disk/by-id/nvme-Inland_TN320_NVMe_SSD_${serial}";
+  crucial = serial: "/dev/disk/by-id/nvme-CT2000P3PSSD8_${serial}";
 in {
   test-node1 = testNode 1 "10.123.58.148" "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAUGMZEgzVYKNuN+phswprrHvZdlFUImPuY6E+j/eS2t root@test-node1" null;
   test-node2 = testNode 2 "10.123.97.55" "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID9nUfOplB87zEnD0Azx5L48Phlh6v+ynP2PAyikg78J root@test-node2" null;
   test-node3 = testNode 3 "10.123.135.218" "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOZw+8+PJXcrfYw/0142Bg9C2WdjyFcV7yTi/fO/Hiue root@test-node3" null;
+
+  iridium = realNode "iridium" {
+    id = 1; lanId = 77;
+    hostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN9f5DowS5kS/3I8eG2tKuZCjqyi7cfLWij9VduUOaaO root@iridium";
+    bootDisk = inland "IB25OD0256P00075";
+    osdDisks = [ (crucial "2502E99E270A") (crucial "2502E99E2427") ];
+  };
+  platinum = realNode "platinum" {
+    id = 2; lanId = 78;
+    hostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEN/H6TTOf3o63hOwG3lX/Csq/iOKx+y6qpwSL8LjVqo root@platinum";
+    bootDisk = inland "IB25OD0256P00059";
+    osdDisks = [ (crucial "2504E9A22FB8") (crucial "2502E99E241D") ];
+  };
+  osmium = realNode "osmium" {
+    id = 3; lanId = 76;
+    hostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIH6PMJEjuCtkiFQViNn3KjBBUTvsML4Dvj2AJ0ZwYjE+ root@osmium";
+    bootDisk = inland "IB25OD0256P00597";
+    osdDisks = [ (crucial "2407E8971449") (crucial "2441E98E3AE5") ];
+  };
 }

@@ -28,6 +28,7 @@
   # integration posts to the action-required channel.
   flake.nixosModules.clusterHealthchecks = { config, lib, pkgs, ... }: let
     inherit (config.var.cluster) name host;
+    inherit (config.var.cluster.settings) label;
     secret = "secrets/cluster-healthchecks-ping-key.age";
     instanceDown = import ./_instance-down.nix;
     shared = builtins.elem host.ageKey
@@ -75,9 +76,9 @@
         fi
 
         if [ ''${#problems[@]} -eq 0 ]; then
-          echo "fine, seen from ${name}" | hc elements-health
+          echo "fine, seen from ${name}" | hc ${label}-health
         else
-          printf '%s\n' "seen from ${name}:" "''${problems[@]}" | hc elements-health/log
+          printf '%s\n' "seen from ${name}:" "''${problems[@]}" | hc ${label}-health/log
         fi
       '';
     };
@@ -90,8 +91,8 @@
         # As shot: the key that reaches the other nodes' cluster-agent is shot's.
         # Exit 1 means a problem, or that `cluster space` itself failed: both
         # go to the log, and the check goes quiet unless another node sees fine.
-        if out=$(runuser -u shot -- ${lib.getExe config.var.cluster.tool} space 2>&1); then check=elements-space
-        else check=elements-space/log; fi
+        if out=$(runuser -u shot -- ${lib.getExe config.var.cluster.tool} space 2>&1); then check=${label}-space
+        else check=${label}-space/log; fi
         printf '%s\n' "$out" "-> $check"  # the journal: what was seen, and sent
         printf '%s\n' "seen from ${name}:" "$out" | hc "$check"
       '';

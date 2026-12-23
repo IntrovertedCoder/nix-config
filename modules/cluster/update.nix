@@ -94,7 +94,7 @@
           fi
           [ -n "$hook" ] || return 0
           curl -sf -m 15 -H 'Content-Type: application/json' \
-            -d "$(jq -n --arg c "elements: $*" '{content: $c}')" \
+            -d "$(jq -n --arg c "${config.var.cluster.settings.label}: $*" '{content: $c}')" \
             "$(cat "$hook")" >/dev/null || true
         }
         # Something for you to look at: also kept for `cluster debug`
@@ -438,7 +438,7 @@
         drift_step() {
           local work=$D/tofu rc=0 n
           echo "== OpenTofu: anything declared that the cluster doesn't match?"
-          if ! elements-tofu-prepare "$D/src" "$work" >/dev/null; then
+          if ! elements-tofu-prepare "$D/src" "$work" ${host.cluster} >/dev/null; then
             problem "tofu: couldn't prepare the plan (journalctl -u cluster-update)"; TOFU_RESULT="plan FAILED"; return 1
           fi
           rm -f "$work/drift.plan"

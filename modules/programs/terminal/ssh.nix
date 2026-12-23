@@ -16,7 +16,9 @@
       IdentitiesOnly = "yes";
       HostKeyAlgorithms = "^ssh-mldsa44-ed25519";
     };
-    clusterHosts = import ../../cluster/_hosts.nix;
+    # The nodes of the clusters that are live (_clusters.nix).
+    clusterHosts = lib.concatMapAttrs (_: c: lib.optionalAttrs c.live c.hosts)
+      (import ../../cluster/_clusters.nix);
     # Your machines' ML-DSA host keys (public halves next to each host's
     # config). A reinstalled host makes a new one: replace its file, taking
     # the new key over a connection you already trust (its Ed25519 key).

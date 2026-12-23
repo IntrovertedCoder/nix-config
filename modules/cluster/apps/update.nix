@@ -68,7 +68,7 @@
         statuses() {
           local n
           for n in "''${NODES[@]}"; do
-            on "$n" "for m in ${lib.concatStringsSep " " (lib.attrNames (import ../_hosts.nix))}; do
+            on "$n" "for m in ''${NODES[*]%%=*}; do
                        printf '%s ' \$m; rados -p important -N update get status.\$m - 2>/dev/null || echo '0 - -'; done" \
               2>/dev/null && return 0
           done

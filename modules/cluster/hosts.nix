@@ -1,5 +1,6 @@
 { self, inputs, lib, ... }: let
   hosts = import ./_hosts.nix;
+  clusters = import ./_clusters.nix;
 in {
   flake.nixosConfigurations = lib.mapAttrs (name: host: inputs.nixpkgs.lib.nixosSystem {
     modules = [
@@ -25,7 +26,11 @@ in {
       {
         nixpkgs.hostPlatform = "x86_64-linux";
         networking.hostName = name;
-        var.cluster = { inherit name host hosts; };
+        var.cluster = {
+          inherit name host;
+          settings = clusters.${host.cluster};
+          inherit (clusters.${host.cluster}) hosts;   # only its own cluster's nodes
+        };
         # Weekly, an hour after vmtest's update (update.nix, _schedule.nix).
         var.cluster.autoUpdate.enable = true;
       }

@@ -1,14 +1,14 @@
 { inputs, lib, ... }: let
-  hosts = import ./_hosts.nix;
   instanceDown = import ./_instance-down.nix;
   meshNet = "fd9a:7af:74af:ff::/64";
   # Keys cluster-agent accepts: the public half of secrets/cluster-ssh-key.age
   # (cluster-mesh.pub, ML-DSA-44 + Ed25519, post-quantum since 2026-12; the
-  # nodes need OpenSSH 10.6+). To rotate without breaking `cluster`: add the
+  # nodes need OpenSSH 10.6+), or the node's own cluster's pair
+  # (_clusters.nix meshKey). To rotate without breaking `cluster`: add the
   # new public key here and deploy, then put the new private key in the secret
   # and deploy, then drop the old one here and deploy.
-  clusterSshPubs = [
-    (lib.removeSuffix "\n" (builtins.readFile ./cluster-mesh.pub))
+  clusterSshPubs = settings: [
+    (lib.removeSuffix "\n" (builtins.readFile settings.meshKey.pub))
   ];
 
   # From the instance table (_instances.nix): what `cluster vm-debug
@@ -47,7 +47,7 @@
   # from the same packages the services run, so e.g. the incus client always
   # matches the daemon.
 
-  mkAgent = { pkgs, config }: pkgs.writeShellApplication {
+  mkAgent = { pkgs, config }: let inherit (config.var.cluster) hosts; in pkgs.writeShellApplication {
     name = "cluster-agent";
     runtimeInputs = with pkgs; [
       coreutils gnugrep gawk gnused jq util-linux procps iproute2 iputils curl
@@ -432,6 +432,7 @@
   };
 
   mkCluster = { pkgs, config, agent }: let
+    inherit (config.var.cluster) hosts;
     # For replace-osd's root step, run through sudo (which resets PATH).
     rootTools = with pkgs; [ coreutils ceph lvm2 util-linux config.systemd.package ];
   in pkgs.writeShellApplication {
@@ -483,7 +484,7 @@
       # only the ring links. Read-only Ceph access uses client.status (no root).
       #
       # Set by tools.nix from modules/cluster/_hosts.nix:
-      #   CLUSTER_NODES  "name=id=ringLinks=disk1,disk2" per node, in id order
+      #   CLUSTER_NODES  "name=id=ringLinks=disk1,disk2" per node
 
       WAIT_SECS=''${CLUSTER_WAIT_SECS:-1800}
 
@@ -1074,14 +1075,14 @@ in {
         createHome = true;
         openssh.authorizedKeys.keys = map (key:
           ''restrict,from="${meshNet}",command="${lib.getExe agent}" ${key}''
-        ) clusterSshPubs;
+        ) (clusterSshPubs config.var.cluster.settings);
       };
 
       # The key `cluster` uses to reach the other nodes' cluster-agent. Every
       # node has the same one, decrypted with its pre-seeded host key; readable
       # by shot, who runs `cluster`.
       age.secrets.cluster-ssh-key = {
-        file = ../../secrets/cluster-ssh-key.age;
+        file = config.var.cluster.settings.meshKey.secret;
         owner = "shot";
         mode = "0400";
       };
@@ -1096,7 +1097,7 @@ in {
             hostNames = [ "[fd9a:7af:74af:ff::${toString h.id}]:20530" ];
             publicKey = key;
           };
-        }) h.knownKeys) hosts));
+        }) h.knownKeys) config.var.cluster.hosts));
       # A burst of failed logins from another node (e.g. after a key change)
       # must never get it banned.
       services.fail2ban.ignoreIP = [ meshNet ];

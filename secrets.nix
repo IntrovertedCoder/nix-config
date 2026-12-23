@@ -22,8 +22,12 @@ let
   vmtest = recipient "vmtest";
   shot = recipient "shot";
 
-  clusterHosts = import ./modules/cluster/_hosts.nix;
-  clusterKeys = map (h: h.ageKey) (builtins.attrValues clusterHosts);
+  # Each cluster's nodes (modules/cluster/_clusters.nix). What a node needs to
+  # be itself -- host keys, identity, the mesh SSH key -- only its own cluster
+  # can open; the accounts they share, every cluster's nodes can (clusterKeys).
+  clusters = import ./modules/cluster/_clusters.nix;
+  keysOf = c: map (h: h.ageKey) (builtins.attrValues c.hosts);
+  clusterKeys = builtins.concatMap keysOf (builtins.attrValues clusters);
 in
 {
   "secrets/discord-webhook.age".publicKeys = [ shot vmtest ] ++ clusterKeys;
@@ -39,7 +43,8 @@ in
 
   # SSH key the `cluster` tool uses to reach shot on the other nodes over the
   # mesh (fd9a:7af:74af:ff::<id>). See modules/cluster/tools.nix.
-  "secrets/cluster-ssh-key.age".publicKeys = [ shot ] ++ clusterKeys;
+  "secrets/cluster-ssh-key.age".publicKeys = [ shot ] ++ keysOf clusters.lab;
+  "secrets/cluster-ssh-key-elements.age".publicKeys = [ shot ] ++ keysOf clusters.elements;
 
   # The UniFi gear's SSH login (the controller's Device SSH Authentication),
   # "username=..." and "password=..." lines. With it the switch and AP can
@@ -48,10 +53,10 @@ in
   "secrets/unifi-device-ssh.age".publicKeys = [ shot ] ++ clusterKeys;
 }
 # Each cluster node's SSH host private key and age identity, shipped by the
-# cluster-testlab app at install. Every node can decrypt every node's keys, so
-# any working node can rebuild a broken one.
-// builtins.listToAttrs (builtins.concatMap (name: [
-  { name = "secrets/hostkeys/${name}.age"; value.publicKeys = [ shot ] ++ clusterKeys; }
-  { name = "secrets/hostkeys/${name}-mldsa44.age"; value.publicKeys = [ shot ] ++ clusterKeys; }
-  { name = "secrets/agekeys/${name}.age"; value.publicKeys = [ shot ] ++ clusterKeys; }
-]) (builtins.attrNames clusterHosts))
+# cluster-testlab app at install. Every node can decrypt the keys of every node
+# in its cluster, so any working node can rebuild a broken one.
+// builtins.listToAttrs (builtins.concatMap (c: builtins.concatMap (name: [
+  { name = "secrets/hostkeys/${name}.age"; value.publicKeys = [ shot ] ++ keysOf c; }
+  { name = "secrets/hostkeys/${name}-mldsa44.age"; value.publicKeys = [ shot ] ++ keysOf c; }
+  { name = "secrets/agekeys/${name}.age"; value.publicKeys = [ shot ] ++ keysOf c; }
+]) (builtins.attrNames c.hosts)) (builtins.attrValues clusters))

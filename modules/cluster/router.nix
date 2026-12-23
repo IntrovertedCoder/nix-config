@@ -51,11 +51,11 @@
   #
   # Get a shell on this node's router (as root on the node):  router-ssh
   flake.nixosModules.clusterRouter = { config, lib, pkgs, ... }: let
-    inherit (config.var.cluster) name host hosts;
+    inherit (config.var.cluster) name host hosts settings;
 
     # Shared by all three routers: the upstream DHCP server sees one client.
     # Locally administered (02:...), so it can't collide with real hardware.
-    wanMac = "02:74:af:00:00:01";
+    inherit (settings) wanMac;   # one per cluster (_clusters.nix)
     hex = n: lib.fixedWidthString 2 "0" (lib.toLower (lib.toHexString n));
     lanMac = id: "02:74:af:01:00:${hex id}";
     untaggedMac = id: "02:74:af:02:00:${hex id}";
@@ -193,7 +193,7 @@
           networkConfig = { DHCP = "ipv4"; LinkLocalAddressing = "no"; IPv6AcceptRA = false; };
           dhcpV4Config = {
             ClientIdentifier = "mac";       # the same client, whichever router asks
-            Hostname = "elements-router";
+            Hostname = "${settings.label}-router";
             UseDNS = false;                 # Unbound resolves itself
           };
           linkConfig = { ActivationPolicy = "manual"; RequiredForOnline = "no"; };
@@ -503,6 +503,10 @@
     imports = [ inputs.microvm.nixosModules.host ];
 
     microvm.vms.router.config = routerConfig;
+
+    # Handing the router a real NIC needs the IOMMU, which NixOS's kernel
+    # leaves off unless told (Proxmox's has it on).
+    boot.kernelParams = lib.optional (host.wanPci != null) "intel_iommu=on";
 
     # The trunk becomes a bridge shared by the trunk NIC and the router's LAN
     # tap (later also OVN's uplink and test client instances). The node

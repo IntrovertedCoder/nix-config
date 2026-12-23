@@ -6,19 +6,35 @@
 #   mkApp { name; runtimeInputs; text; }  ->  a writeShellApplication with
 #                                             the library in front of `text`
 { pkgs, lib }: let
-  hosts = import ../_hosts.nix;
+  clusters = import ../_clusters.nix;
   # Node-id order (mesh address fd9a:7af:74af:ff::<id>), not name order: the
   # scripts number the mesh addresses by position in NODES.
-  names = lib.sort (a: b: hosts.${a}.id < hosts.${b}.id) (lib.attrNames hosts);
+  namesOf = hosts: lib.sort (a: b: hosts.${a}.id < hosts.${b}.id) (lib.attrNames hosts);
 
   # Host keys are pre-seeded and fixed (_hosts.nix), so SSH checks them
   # strictly: a node presenting any other key is refused. Port 22 (root, test
   # lab) and 20530 (shot, e.g. as a tunnel's jump host).
-  knownHosts = pkgs.writeText "cluster-known-hosts" (lib.concatMapStrings (n: let
+  knownHosts = hosts: pkgs.writeText "cluster-known-hosts" (lib.concatMapStrings (n: let
     h = hosts.${n};
   in lib.concatMapStrings (k: let
     key = lib.concatStringsSep " " (lib.take 2 (lib.splitString " " k));
-  in "${h.sshAddr} ${key}\n[${h.sshAddr}]:20530 ${key}\n") h.knownKeys) names);
+  in "${h.sshAddr} ${key}\n[${h.sshAddr}]:20530 ${key}\n") h.knownKeys) (namesOf hosts));
+
+  # Which cluster (_clusters.nix): its nodes, their pinned keys, and each
+  # node's own LAN address, the direct way in from a workstation at home. The
+  # test lab's NODES addresses can lead through Tailscale instead, even a
+  # relay: 1 MB/s per node, hours for an install (found 2026-12-22).
+  clusterCase = c: let inherit (c) hosts; names = namesOf hosts; in if c.live then ''
+    ${c.name})
+      NODES=(${lib.concatMapStringsSep " " (n: "${n}=${hosts.${n}.sshAddr}") names})
+      KNOWN_HOSTS=${knownHosts hosts}
+      LAN_IP=(${lib.concatMapStringsSep " " (n: "[${n}]=10.1.0.${toString hosts.${n}.lanId}") names})
+      ;;
+  '' else ''
+    ${c.name})
+      echo "the cluster '${c.name}' isn't live yet: set live = true in modules/cluster/_clusters.nix first" >&2
+      exit 1 ;;
+  '';
 
   libText = /* bash */ ''
     # Run from the nix-config checkout: the apps build from the flake (.#...)
@@ -26,7 +42,16 @@
     [ -f flake.nix ] && [ -d modules/cluster ] \
       || { echo "run this from the nix-config checkout: nix run .#<app>" >&2; exit 1; }
 
-    NODES=(${lib.concatMapStringsSep " " (n: "${n}=${hosts.${n}.sshAddr}") names})
+    # Which cluster: CLUSTER=<name>, the lab unless told otherwise. Exported
+    # for the apps that run another one (cluster-rebuild).
+    export CLUSTER=''${CLUSTER:-lab}
+    declare -A LAN_IP
+    case $CLUSTER in
+    ${lib.concatMapStrings clusterCase (lib.attrValues clusters)}
+    *) echo "no cluster '$CLUSTER' (there are: ${lib.concatStringsSep ", " (lib.attrNames clusters)})" >&2; exit 1 ;;
+    esac
+    echo "cluster: $CLUSTER" >&2
+
     # The nodes and their rescue installers accept it (the test ISOs since
     # 2026-12-22; ~/.ssh/nixos still works on both).
     KEY=''${KEY:-$HOME/.ssh/nixos-pq}
@@ -36,7 +61,6 @@
 
     _TMP=$(mktemp -d -t cluster.XXXX)
     trap '_cleanup' EXIT
-    KNOWN_HOSTS=${knownHosts}
 
     SSH_OPTS=(-i "$KEY" -o BatchMode=yes -o "UserKnownHostsFile=$KNOWN_HOSTS"
               -o StrictHostKeyChecking=yes -o LogLevel=ERROR)
@@ -54,10 +78,6 @@
     INST_SSH=(-i "$KEY" -o BatchMode=yes -o ConnectTimeout=8 -o "UserKnownHostsFile=$_TMP/installer_known_hosts"
               -o StrictHostKeyChecking=no -o LogLevel=ERROR)
     declare -A INST_HOST INST_PORT
-    # Each node's own LAN address, the direct way in from a workstation at
-    # home. The test lab's NODES addresses can lead through Tailscale instead,
-    # even a relay: 1 MB/s per node, hours for an install (found 2026-12-22).
-    declare -A LAN_IP=(${lib.concatMapStringsSep " " (n: "[${n}]=10.1.0.${toString hosts.${n}.lanId}") names})
 
     # installer_find <name=ip>: is it on an installer, and where? Sets
     # INST_HOST/INST_PORT for it (opening a tunnel if needed); fails if not found.
@@ -130,7 +150,6 @@
 
   '';
 in {
-  inherit hosts names;
   mkApp = { name, runtimeInputs ? [ ], text }: pkgs.writeShellApplication {
     inherit name;
     # Not every app calls every shared helper.

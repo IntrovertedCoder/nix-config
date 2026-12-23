@@ -65,7 +65,8 @@
         # /var/lib/tailscale, and nodes from before this had it on.
         extraSetFlags = lib.mkForce [
           "--ssh=false"
-          "--advertise-routes=${(import ./_lan.nix).tailnetDns}/32"
+          # (_clusters.nix tailnetRoute: one cluster at a time)
+          "--advertise-routes=${lib.optionalString config.var.cluster.settings.tailnetRoute "${(import ./_lan.nix).tailnetDns}/32"}"
         ];
       }
       (lib.mkIf haveOauth {

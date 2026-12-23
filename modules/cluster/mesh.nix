@@ -11,7 +11,8 @@
     options.var.cluster = {
       name = lib.mkOption { type = lib.types.str; };
       host = lib.mkOption { type = lib.types.attrs; description = "This node's entry from _hosts.nix."; };
-      hosts = lib.mkOption { type = lib.types.attrs; description = "Every node's entry from _hosts.nix."; };
+      hosts = lib.mkOption { type = lib.types.attrs; description = "Every node of this cluster: its entry from _hosts.nix."; };
+      settings = lib.mkOption { type = lib.types.attrs; description = "This cluster's entry from _clusters.nix."; };
       meshAddr = lib.mkOption {
         type = lib.types.str;
         readOnly = true;
@@ -40,6 +41,16 @@
           linkConfig = { MTUBytes = toString host.ringMtu; RequiredForOnline = "no"; };
         };
       };
+
+      # Real Thunderbolt links: a fixed name per controller (_hosts.nix
+      # ringPci), as they had on Proxmox. The kernel makes the interface when the
+      # cable's other end answers, and calls it thunderbolt0 or 1 by who was
+      # first. MACAddressPolicy=none leaves the MAC as the driver made it.
+      systemd.network.links = lib.mapAttrs' (iface: pci: lib.nameValuePair "20-ring-${iface}" {
+        matchConfig = { Path = "pci-${pci}"; Driver = "thunderbolt-net"; };
+        linkConfig = { Name = iface; MACAddressPolicy = "none"; };
+      }) (host.ringPci or { });
+      boot.kernelModules = lib.optionals (host ? ringPci) [ "thunderbolt" "thunderbolt_net" ];
 
       boot.kernel.sysctl."net.ipv6.conf.all.forwarding" = 1;
 

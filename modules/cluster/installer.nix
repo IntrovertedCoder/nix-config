@@ -1,5 +1,6 @@
 { self, inputs, lib, ... }: let
   hosts = import ./_hosts.nix;
+  clusters = import ./_clusters.nix;
 in {
   # Rescue installer image per node, meant to stay plugged in (USB stick)
   # behind the boot disk in the firmware's boot order: if the boot disk dies
@@ -125,7 +126,11 @@ in {
           };
         in {
           nixpkgs.hostPlatform = "x86_64-linux";
-          var.cluster = { inherit name host hosts; };
+          var.cluster = {
+            inherit name host;
+            settings = clusters.${host.cluster};
+            inherit (clusters.${host.cluster}) hosts;
+          };
           networking.hostName = "${name}-installer";
 
           # Only management and the mesh: no NetworkManager/wifi from the
