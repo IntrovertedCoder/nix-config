@@ -61,12 +61,18 @@
     '';
 
     # The console's MongoDB is in its container, inside the VM, and the
-    # container has its own mongo shell, run as the console's user.
+    # container has its own mongo shell, run as the console's user. Started by
+    # that user's systemd (systemd-run --user), inside its cgroup already:
+    # started from Incus's agent, podman has to have the process moved there,
+    # which the VM's D-Bus refuses once it has reloaded its rules. The update's
+    # build in the VM sets that off, and both jobs below stopped working until
+    # the VM's next boot (found 2026-12-23).
     consoleUid = toString self.nixosConfigurations.unifi-os.config.users.users.uosserver.uid;
     consoleExec = /* bash */ ''
       console() {
         incus exec unifi-os -T --cwd /tmp -- /run/current-system/sw/bin/runuser -u uosserver -- \
           /run/current-system/sw/bin/env XDG_RUNTIME_DIR=/run/user/${consoleUid} \
+          /run/current-system/sw/bin/systemd-run --user --quiet --collect --pipe --wait \
           /usr/bin/podman exec -i uosserver "$@"
       }
     '';
