@@ -175,13 +175,6 @@ in {
 
           boot.kernelModules = [ "thunderbolt" "thunderbolt_net" ];
 
-          # FRR waits for both ring ports (mesh.nix), and SSH waits for FRR.
-          # A real Thunderbolt port doesn't exist until its neighbour answers,
-          # so with one down every boot sat out the full 2 minutes first
-          # (seen booting the real image in a VM). A port that turns up later
-          # is still used; mesh-online restarts FRR if that leaves it stuck.
-          systemd.services."systemd-networkd-wait-online@".serviceConfig.TimeoutStartSec = "20s";
-
           services.openssh = {
             enable = true;
             settings = {

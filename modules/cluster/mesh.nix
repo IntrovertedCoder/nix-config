@@ -90,9 +90,25 @@
 
       # fabricd started before the ring links have their link-local
       # addresses can leave an adjacency stuck in "Initializing" for good.
+      # But not for long: a real Thunderbolt port doesn't exist until its
+      # neighbour answers, and SSH, Ceph and Incus all wait behind FRR. With
+      # networkd's own per-port wait, a node booting while a neighbour was
+      # down lost 2 minutes and kept a failed unit, which stops cluster-deploy
+      # (seen booting the real installers in a VM; the lab's ring ports are
+      # always there). So one wait, capped, that never fails.
+      systemd.services.ring-ports = {
+        description = "Wait up to 20 s for the Thunderbolt ring ports";
+        after = [ "systemd-networkd.service" ];
+        serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
+        script = /* bash */ ''
+          ${config.systemd.package}/lib/systemd/systemd-networkd-wait-online --quiet --timeout=20 \
+            ${lib.concatMapStringsSep " " (i: "-i ${i}:degraded") host.ring} \
+            || echo "not every ring port (${lib.concatStringsSep " " host.ring}) is there after 20 s: going on without"
+        '';
+      };
       systemd.services.frr = {
-        wants = map (i: "systemd-networkd-wait-online@${i}:degraded.service") host.ring;
-        after = map (i: "systemd-networkd-wait-online@${i}:degraded.service") host.ring;
+        wants = [ "ring-ports.service" ];
+        after = [ "ring-ports.service" ];
       };
 
       # The mesh-up gate from the design doc: done when every ring link has
