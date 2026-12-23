@@ -35,6 +35,7 @@
       self.nixosModules.nmap
       self.nixosModules.stui
       self.nixosModules.claude-code
+      self.nixosModules.screen
     ];
     environment.systemPackages = with pkgs; [
     ];
