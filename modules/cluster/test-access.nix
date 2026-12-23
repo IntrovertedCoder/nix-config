@@ -1,11 +1,8 @@
 { lib, ... }: {
-  # TODO(remove before real cluster): test-lab-only access so Claude Code
-  # can rebuild the test nodes unattended (`nixos-rebuild --target-host
-  # root@<node>` and nixos-anywhere reinstalls) with ~/.ssh/nixos or ~/.ssh/nixos-pq.
-  # Imported only for hosts with `test = true` in _hosts.nix (see
-  # hosts.nix). To remove: delete this file and the
-  # `lib.optional host.test self.nixosModules.clusterTestAccess` line in
-  # modules/cluster/hosts.nix, then rebuild -- root login goes back to "no".
+  # Test nodes only: root login, so Claude Code can manage the lab unattended
+  # (deploys, reinstalls, drills) with ~/.ssh/nixos or ~/.ssh/nixos-pq.
+  # Imported only for hosts with `test = true` in _hosts.nix (hosts.nix). The
+  # real nodes have setup-access.nix instead, and only during setup.
   flake.nixosModules.clusterTestAccess = { config, lib, ... }: {
     services.openssh.settings.PermitRootLogin = lib.mkForce "prohibit-password";
     # nixos-anywhere talks to the kexec installer on 22 after the first hop,

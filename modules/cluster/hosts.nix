@@ -19,6 +19,7 @@ in {
       self.nixosModules.clusterOvn
       self.nixosModules.clusterUnifi
       self.nixosModules.clusterUpdate
+      self.nixosModules.clusterSetupAccess
       self.nixosModules.clusterDisko
       self.nixosModules.user-shot
       self.nixosModules.sshd

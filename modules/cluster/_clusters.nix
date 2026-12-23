@@ -12,6 +12,8 @@
 #                 itself every week. false, for one that's only started when
 #                 there's something to try: no pings, so no alerts while it's
 #                 off, and it updates when told to (nix run .#elements-update)
+#   setupRoot     root may log in from Trusted, for the apps, while the
+#                 cluster is being set up (setup-access.nix). Then false.
 #   label         names it in alerts: healthchecks.io's <label>-health and
 #                 <label>-space, Discord messages, the router's DHCP hostname
 #   wanMac        the one MAC its routers show upstream (router.nix). Two
@@ -46,6 +48,7 @@ let
     lab = {
       live = true;
       alwaysOn = true;
+      setupRoot = false;   # its nodes always allow it (test-access.nix)
       label = "elements";
       wanMac = "02:74:af:00:00:01";
       tailnetRoute = true;
@@ -57,6 +60,7 @@ let
     elements = {
       live = false;
       alwaysOn = true;
+      setupRoot = true;
       label = "elements";
       wanMac = "02:74:af:00:00:02";
       tailnetRoute = true;
