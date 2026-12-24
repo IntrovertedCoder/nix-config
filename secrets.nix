@@ -20,6 +20,7 @@ let
     (builtins.readFile (./secrets/recipients + "/${name}.pub"));
 
   vmtest = recipient "vmtest";
+  cache = recipient "cache";   # the cluster's cache VM, vmtest's successor
   shot = recipient "shot";
 
   # Each cluster's nodes (modules/cluster/_clusters.nix). What a node needs to
@@ -30,10 +31,10 @@ let
   clusterKeys = builtins.concatMap keysOf (builtins.attrValues clusters);
 in
 {
-  "secrets/discord-webhook.age".publicKeys = [ shot vmtest ] ++ clusterKeys;
-  "secrets/discord-urgent-webhook.age".publicKeys = [ shot vmtest ] ++ clusterKeys;
+  "secrets/discord-webhook.age".publicKeys = [ shot vmtest cache ] ++ clusterKeys;
+  "secrets/discord-urgent-webhook.age".publicKeys = [ shot vmtest cache ] ++ clusterKeys;
   # shot too (it used to be vmtest only), so a rekey can run from a workstation.
-  "secrets/healthchecks-ping-url.age".publicKeys = [ shot vmtest ];
+  "secrets/healthchecks-ping-url.age".publicKeys = [ shot vmtest cache ];
   "secrets/cluster-healthchecks-ping-key.age".publicKeys = [ shot ] ++ clusterKeys;
 
   # Tailscale OAuth client secret (auth keys: write, tag:cluster only) -- lets
@@ -46,12 +47,23 @@ in
   "secrets/cluster-ssh-key.age".publicKeys = [ shot ] ++ keysOf clusters.lab;
   "secrets/cluster-ssh-key-elements.age".publicKeys = [ shot ] ++ keysOf clusters.elements;
 
+  # The cache VM's own (modules/services/cache.nix): what it signs its builds
+  # with (public half in cache-client.nix), and the key it pushes to GitHub with
+  # (public half: secrets/cache-github.pub).
+  "secrets/cache-signing-key.age".publicKeys = [ shot cache ];
+  "secrets/cache-github.age".publicKeys = [ shot cache ];
+
   # The UniFi gear's SSH login (the controller's Device SSH Authentication),
   # "username=..." and "password=..." lines. With it the switch and AP can
   # be pointed at a rebuilt controller (`set-inform`) without a factory
   # reset, which the AP's location makes hard.
   "secrets/unifi-device-ssh.age".publicKeys = [ shot ] ++ clusterKeys;
 }
+# Each service instance's age identity, which cluster-instance-key puts on its
+# state volume. Only yours to open: a node has no use for it.
+// builtins.listToAttrs (map (name: {
+  name = "secrets/agekeys/${name}.age"; value.publicKeys = [ shot ];
+}) [ "cache" ])
 # Each cluster node's SSH host private key and age identity, shipped by the
 # cluster-testlab app at install. Every node can decrypt the keys of every node
 # in its cluster, so any working node can rebuild a broken one.

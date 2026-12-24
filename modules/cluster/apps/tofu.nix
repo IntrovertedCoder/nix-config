@@ -196,21 +196,26 @@
         # The cluster's plan (opentofu/cluster.tf): members and their node ids,
         # the transit VLAN and ring MTU (same on every node), and the subnets.
         values=$(nix eval --json --impure --expr "let
-            hosts = (import $src/modules/cluster/_clusters.nix).$cluster.hosts;
+            c = (import $src/modules/cluster/_clusters.nix).$cluster;
+            inherit (c) hosts;
             l = import $src/modules/cluster/_lan.nix;
             h = builtins.head (builtins.attrValues hosts);
-          in {
+            # opentofu/services.tf: the instances on the services network
+            services = builtins.listToAttrs (builtins.concatMap (n: let i = c.instances.\''${n}; in
+              if i ? host then [ { name = n; value = { inherit (i) host type cpu memory disk; volumes = i.volumes or {}; }; } ] else [ ])
+              (builtins.attrNames c.instances));
+          in { inherit services; cluster = {
             members = builtins.mapAttrs (_: h: h.id) hosts;
             transit_vlan = h.vlans.transit;
             ring_mtu = h.ringMtu;
             lan = { transit = { inherit (l.segments.transit) v4 v6; }; inherit (l) services ovnUplink; };
-          }")
+          }; }")
         mkdir -p "$dest"
         find "$dest" -maxdepth 1 \( -name '*.tf' -o -name '*.tfvars.json' \) -delete
         cp "$src"/opentofu/*.tf "$dest/"
         # ...and what only this cluster runs
         if [ -d "$src/opentofu/$cluster" ]; then cp "$src/opentofu/$cluster"/*.tf "$dest/"; fi
-        jq -n --argjson c "$values" '{cluster: $c}' > "$dest/flake.auto.tfvars.json"
+        jq . <<<"$values" > "$dest/flake.auto.tfvars.json"
       '';
     };
   in lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
@@ -238,7 +243,7 @@
         # there, and runs it. A saved plan (plan -out=<file>) stays in that
         # directory, on that node.
         #
-        # Birth images: each VM in _instances.nix is born from an image of its
+        # Birth images: each instance in _instances.nix is born from an image of its
         # system, the Incus alias <name>-birth, and then updates in place
         # (cluster-update). This imports one only when its alias is missing
         # (a new cluster, a new instance), or every one anew with
@@ -273,15 +278,20 @@
           [ -n "$inst" ] || continue
           alias="$inst-birth"
           if [ -z "$refresh" ] && on "$node" "incus image alias list -f csv </dev/null | grep -q '^$alias,'" </dev/null; then continue; fi
-          [ "$type" = virtual-machine ] || { echo "_instances.nix, $inst: only VM images are built so far" >&2; exit 1; }
           echo "== $inst: building its birth image ($alias)"
           meta=$(nix build --no-link --print-out-paths ".#nixosConfigurations.$sys.config.system.build.metadata")
-          data=$(nix build --no-link --print-out-paths ".#nixosConfigurations.$sys.config.system.build.repartImage")
+          # A VM's disk image, or a container's root filesystem
+          case $type in
+            virtual-machine) build=repartImage file='*.qcow2' ;;
+            container) build=squashfs file='*.squashfs' ;;
+            *) echo "_instances.nix, $inst: no such type: $type" >&2; exit 1 ;;
+          esac
+          data=$(nix build --no-link --print-out-paths ".#nixosConfigurations.$sys.config.system.build.$build")
           NIX_SSHOPTS="''${SSH_OPTS[*]}" nix copy --no-check-sigs --to "ssh-ng://root@$(ip "$node")" "$meta" "$data"
           # An image Incus already has (the same build, imported before
           # without the alias) only gets the alias: a second import of it fails.
           on "$node" bash -euo pipefail -s <<EOF
-        m=\$(echo $meta/tarball/*.tar.xz); d=\$(echo $data/*.qcow2)
+        m=\$(echo $meta/tarball/*.tar.xz); d=\$(find $data -name '$file')
         fp=\$(cat "\$m" "\$d" | sha256sum | cut -d' ' -f1)
         incus image alias delete $alias </dev/null 2>/dev/null || true
         if incus image info "\$fp" </dev/null >/dev/null 2>&1; then

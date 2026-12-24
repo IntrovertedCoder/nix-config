@@ -10,6 +10,7 @@
       self.nixosModules.workstation
       self.nixosModules.sunshine
       self.nixosModules.vmtestOrchestrator
+      self.nixosModules.fleetBuilds
       self.nixosModules.fleetCacheServer
       self.nixosModules.ageIdentity
       { nixpkgs.hostPlatform = "x86_64-linux"; }
@@ -24,28 +25,13 @@
     networking.hostName = "vmtest";
     networking.networkmanager.enable = true;
 
-    # Hosts vmtest builds and caches for every Thursday. Never includes
-    # "vmtest" itself -- see modules/fleet/fleet.nix.
-    # The cluster nodes too: they install only what this cache has
-    # (modules/cluster/update.nix), an hour after this runs.
-    var.fleet.hosts = [ "alaptop" "antimony" ]
-      ++ builtins.attrNames (import ../../cluster/_hosts.nix);
-    # ...and the systems of the cluster's instances that don't build their
-    # own (build = "cache" in modules/cluster/_instances.nix): the node doing
-    # the weekly instance updates copies them in from here. No images: an
-    # instance updates in place, and is only born from one (nix run .#tofu).
-    var.fleet.extraBuilds = map (i: "nixosConfigurations.${i.system}.config.system.build.toplevel")
-      (lib.filter (i: i.update == "auto" && i.build == "cache")
-        (lib.attrValues (import ../../cluster/_instances.nix)));
-    # The console's release follows Ubiquiti's latest (modules/cluster/unifi-os.nix).
-    # The check: its system builds (the download, unpacked), as the console
-    # will build it.
-    var.fleet.pins = [ {
-      name = "unifi-os";
-      app = "unifi-os-pin";
-      file = "modules/cluster/_unifi-os-pin.json";
-      check = "nixosConfigurations.unifi-os.config.system.build.toplevel";
-    } ];
+    # Its cache's signing key, put there by hand once:
+    #   nix-store --generate-binary-cache-key vmtest-1 vmtest-1.secret vmtest-1.public
+    # Mode 0400, root. The public half is in cache-client.nix.
+    services.harmonia.cache.signKeyPaths = [ "/persistent/harmonia/vmtest-1.secret" ];
+    preservation.preserveAt."/persistent".directories = [
+      { directory = "harmonia"; mode = "0700"; }
+    ];
 
     # Example two-monitor layout for the not-yet-built desktop: a 1440p
     # ultrawide with a 1080p monitor rotated vertical to its right, bottom

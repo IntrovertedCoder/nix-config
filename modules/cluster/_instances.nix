@@ -31,11 +31,82 @@
 #     backups = true;                # every node copies its backups
 #   };                               # (unifi.nix); vm-debug checks their age
 #
+# With an address on the services network it is a service instance: its NixOS
+# module is flake.nixosModules.<name>Service (modules/services/<name>.nix),
+# and opentofu/services.tf creates it from these fields:
+#
+#     host    = 21;                  # 10.90.0.<host> and ...:90::<host>
+#     cpu     = 2;
+#     memory  = "4GiB";
+#     disk    = "8GiB";              # its root disk, in the pool `remote`
+#     volumes.<volume> = { pool; size; path; };
+#                                    # data that outlives the instance, in the
+#                                    # pool remote, media or important; `state`
+#                                    # at /state holds its age identity too.
+#                                    # Bigger later is fine, smaller isn't
+#     lanV4Ports = [ 32400 ];        # optional: TCP ports Trusted may reach over
+#                                    # IPv4 too (router.nix). Services are
+#                                    # IPv6-only otherwise
+#
 # The OpenTofu side (its devices, limits, volumes) stays in opentofu/: *.tf
 # there is for every cluster, opentofu/<cluster>/*.tf for that one only.
 let
-  infra = (import ./_lan.nix).segments.infra.v4;
+  lan = import ./_lan.nix;
+  infra = lan.segments.infra.v4;
+  svc = host: "[${lan.services.v6}::${toString host}]";
 in {
+  # The fleet's build server and cache, instead of vmtest. It builds the
+  # desktops too, hence the size.
+  cache = {
+    system = "cache";
+    type = "virtual-machine";
+    update = "manual";   # updates itself every Monday (modules/fleet/)
+    build = "self";
+    checks."binary cache" = "http://${svc 20}:5000/nix-cache-info";
+    net = true;
+    host = 20;
+    cpu = 8;
+    memory = "16GiB";
+    disk = "150GiB";
+    volumes.state = { pool = "remote"; size = "10GiB"; path = "/state"; };
+  };
+
+  # The file server (NFS) for media and important files.
+  storage = {
+    system = "storage";
+    type = "virtual-machine";
+    update = "auto";
+    build = "cache";
+    checks."NFS" = "${svc 21}:2049";
+    net = true;   # Tailscale
+    host = 21;
+    cpu = 4;
+    memory = "4GiB";
+    disk = "8GiB";
+    volumes = {
+      state = { pool = "remote"; size = "2GiB"; path = "/state"; };
+      # Two copies of 2 TiB are 4 of the 10.9 TiB there are. Much more, and a
+      # node that lost one of its two disks couldn't fit on the other.
+      media = { pool = "media"; size = "2TiB"; path = "/export/media"; };
+      important = { pool = "important"; size = "100GiB"; path = "/export/important"; };
+    };
+  };
+
+  plex = {
+    system = "plex";
+    type = "virtual-machine";
+    update = "auto";
+    build = "cache";
+    checks."Plex" = "http://${lan.services.v4}.22:32400/identity";
+    lanV4Ports = [ 32400 ];   # it doesn't listen on IPv6 (modules/services/plex.nix)
+    net = true;
+    host = 22;
+    cpu = 6;             # no hardware transcoding, as before
+    memory = "4GiB";
+    disk = "40GiB";      # transcoding's scratch space is on it
+    volumes.state = { pool = "remote"; size = "60GiB"; path = "/state"; };
+  };
+
   # The UniFi controller: UniFi OS Server (unifi-os.nix, opentofu/unifi-os.tf).
   # Its address follows unifi-os.tf's hwaddr: :0a is infra .10.
   unifi-os = {

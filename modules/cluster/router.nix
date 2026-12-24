@@ -467,6 +467,11 @@
             meta nfproto ipv4 iifname { ${segNames segments} } oifname "wan" accept
             # Local IPv6: Trusted may start connections to anything local.
             iifname "trusted" ip6 daddr ${ula} accept
+            # ...and over IPv4 only the services that can't do IPv6, by port
+            # (_instances.nix, lanV4Ports).
+            ${lib.concatStringsSep "\n            " (lib.mapAttrsToList (_: i:
+              ''iifname "trusted" ip daddr ${lan.services.v4}.${toString i.host} tcp dport { ${lib.concatMapStringsSep ", " toString i.lanV4Ports} } accept'')
+              (lib.filterAttrs (_: i: i ? lanV4Ports) (import ./_instances.nix)))}
             # Network gear has no IPv6: Trusted manages it (and the UniFi
             # controller) over IPv4.
             ${lib.optionalString (segments ? infra) ''iifname "trusted" oifname "infra" meta nfproto ipv4 accept''}

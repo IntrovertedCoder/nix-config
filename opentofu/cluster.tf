@@ -61,6 +61,36 @@ resource "incus_storage_pool" "remote" {
   lifecycle { prevent_destroy = true }
 }
 
+# The other two Ceph pools, for volumes only: media (2 copies: films and
+# shows, which can be re-made) and important (3 copies). The same RBD
+# features as remote, for the same reason.
+
+resource "incus_storage_pool" "media" {
+  name   = "media"
+  driver = "ceph"
+  config = {
+    "ceph.cluster_name"  = "ceph"
+    "ceph.osd.pool_name" = "media"
+    "ceph.osd.pg_num"    = "32"
+    "ceph.user.name"     = "admin"
+    "ceph.rbd.features"  = "layering,exclusive-lock,object-map,fast-diff,deep-flatten"
+  }
+  lifecycle { prevent_destroy = true }
+}
+
+resource "incus_storage_pool" "important" {
+  name   = "important"
+  driver = "ceph"
+  config = {
+    "ceph.cluster_name"  = "ceph"
+    "ceph.osd.pool_name" = "important"
+    "ceph.osd.pg_num"    = "32"
+    "ceph.user.name"     = "admin"
+    "ceph.rbd.features"  = "layering,exclusive-lock,object-map,fast-diff,deep-flatten"
+  }
+  lifecycle { prevent_destroy = true }
+}
+
 # ---------------------------------------------------------------- networks
 # incusbr0: a NAT bridge on each node, for test instances and the default
 # profile. Nothing outside the node reaches it. (No member part.)

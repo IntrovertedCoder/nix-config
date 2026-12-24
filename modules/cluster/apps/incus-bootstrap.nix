@@ -12,8 +12,8 @@
         #   nix run .#cluster-incus-bootstrap
         #
         # 1. init the first node as a cluster, join the others with one-time tokens
-        # 2. each member's part of the "remote" storage pool (on the Ceph `vms`
-        #    pool) and of the incusbr0 NAT bridge, left pending
+        # 2. each member's part of the storage pools (remote, on the Ceph `vms`
+        #    pool; media; important) and of the incusbr0 NAT bridge, left pending
         # 3. (the cluster-wide pool and networks, the default profile and the
         #    link to OVN are OpenTofu's, opentofu/cluster.tf: cluster-ovn-bootstrap
         #    applies it; cluster.healing_threshold is set by incus-healing-arm on
@@ -67,7 +67,7 @@
         EOF
         done
 
-        echo "== each member's part of the storage pool and incusbr0"
+        echo "== each member's part of the storage pools and incusbr0"
         members=""
         for n in "''${NODES[@]}"; do members+=" $(name "$n")"; done
         # This script reaches the node on stdin, so every incus command gets
@@ -78,9 +78,12 @@
 
         # Only the "pending" per-member parts ("source" is member-specific); the
         # cluster-wide pool and network come from OpenTofu (opentofu/cluster.tf).
-        if [ "\$(state storage remote)" != CREATED ]; then
-          for m in $members; do incus storage create remote ceph source=vms --target \$m </dev/null >/dev/null 2>&1 || true; done
-        else echo "storage pool remote exists"; fi
+        # <Incus pool>=<Ceph pool>
+        for p in remote=vms media=media important=important; do
+          if [ "\$(state storage \''${p%=*})" != CREATED ]; then
+            for m in $members; do incus storage create \''${p%=*} ceph source=\''${p#*=} --target \$m </dev/null >/dev/null 2>&1 || true; done
+          else echo "storage pool \''${p%=*} exists"; fi
+        done
 
         if [ "\$(state network incusbr0)" != CREATED ]; then
           for m in $members; do incus network create incusbr0 --target \$m </dev/null >/dev/null 2>&1 || true; done

@@ -140,9 +140,10 @@
         if [ -n "$code" ] && [ "$code" != 000 ]; then echo "ok    $1: $2 answers (HTTP $code)"
         else echo "FAIL  $1: $2 doesn't answer"; fi
       }
-      check_tcp() {
+      check_tcp() {   # <what> <host:port>; an IPv6 host in brackets
+        local h=''${2%:*}; h=''${h#[}; h=''${h%]}
         # shellcheck disable=SC2016  # $0/$1 are that bash's arguments
-        if timeout 4 ${pkgs.bash}/bin/bash -c 'exec 3<>"/dev/tcp/$0/$1"' "''${2%:*}" "''${2##*:}" 2>/dev/null; then
+        if timeout 4 ${pkgs.bash}/bin/bash -c 'exec 3<>"/dev/tcp/$0/$1"' "$h" "''${2##*:}" 2>/dev/null; then
           echo "ok    $1: $2 accepts connections"
         else echo "FAIL  $1: nothing accepts connections on $2"; fi
       }

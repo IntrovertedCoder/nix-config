@@ -696,8 +696,6 @@
         file = ../../secrets/discord-urgent-webhook.age;
       };
 
-      # vmtest's cache, over Tailscale; give up on it quickly when it's away.
-      nix.settings.connect-timeout = 5;
 
       systemd.services.cluster-update = {
         description = "Update this node from main, in turn with the others";

@@ -9,6 +9,11 @@
     haveDiscordSecret = builtins.pathExists discordWebhookFile;
     haveDiscordUrgentSecret = builtins.pathExists discordUrgentWebhookFile;
     haveHealthchecksSecret = builtins.pathExists healthchecksUrlFile;
+
+    # Runs on vmtest and on its successor, the cluster's cache VM
+    # (modules/services/cache.nix): whichever imports this.
+    me = config.networking.hostName;
+    checkout = "${config.users.users.shot.home}/nix-config";
   in {
     imports = [
       inputs.agenix.nixosModules.default
@@ -70,20 +75,20 @@
     };
 
     systemd.services.fleet-update = {
-      description = "vmtest: weekly self-update, fleet build/cache-warm, reboot";
+      description = "${me}: weekly self-update, fleet build/cache-warm, reboot";
       after = [ "network-online.target" ];
       wants = [ "network-online.target" ];
       serviceConfig = {
         Type = "oneshot";
         User = "shot";
-        WorkingDirectory = "/home/shot/nix-config";
+        WorkingDirectory = checkout;
         # /run/wrappers/bin: NixOS's real *setuid* sudo lives only there --
         # pkgs.sudo (were it in runtimeInputs) would be the unprivileged
         # store copy and can never elevate. Without this, nh's elevation
         # detection can't find sudo at all and falls through to run0,
         # which needs polkit and fails with no interactive session present.
         Environment = [
-          "HOME=/home/shot"
+          "HOME=${config.users.users.shot.home}"
           "PATH=/run/wrappers/bin:/run/current-system/sw/bin"
         ];
         ExecStart = lib.getExe (pkgs.writeShellApplication {
@@ -98,13 +103,13 @@
             # see modules/network/discord-notify.nix, this is a no-op until then.
             notify() { command -v notify-discord >/dev/null 2>&1 && notify-discord "$@" || true; }
 
-            cd /home/shot/nix-config
+            cd ${checkout}
 
             # vmtest's own SSH host key was already used to decrypt the two
             # secrets above; git needs the *shot* user's ~/.ssh/github key
             # (git.nix) to reach GitHub -- both are independent of this step.
             if ! git fetch origin || ! git merge --ff-only origin/main; then
-              notify --urgent "vmtest: git pull failed (diverged checkout?) -- aborting this cycle"
+              notify --urgent "${me}: git pull failed (diverged checkout?) -- aborting this cycle"
               git checkout -- flake.lock
               exit 1
             fi
@@ -113,8 +118,8 @@
             # only sets that env var via an interactive shell profile, which
             # a systemd service never sources (same class of bug as the
             # missing openssh fix above).
-            if ! nh os boot --update -H vmtest /home/shot/nix-config; then
-              notify --urgent "vmtest: self-update FAILED (see journalctl -u fleet-update)"
+            if ! nh os boot --update -H ${me} ${checkout}; then
+              notify --urgent "${me}: self-update FAILED (see journalctl -u fleet-update)"
               git checkout -- flake.lock
               exit 1
             fi
@@ -191,7 +196,7 @@
     # Runs on every boot, not just after fleet-update -- the dead-man's-switch
     # needs to reflect "is vmtest alive" unconditionally.
     systemd.services.fleet-boot-confirm = {
-      description = "vmtest: boot confirmation heartbeat (healthchecks.io + Discord)";
+      description = "${me}: boot confirmation heartbeat (healthchecks.io + Discord)";
       after = [ "network-online.target" "tailscaled.service" ];
       wants = [ "network-online.target" ];
       wantedBy = [ "multi-user.target" ];
@@ -210,7 +215,7 @@
             ''}
             # system-<n>-link; /run/current-system is a store path, no number
             generation="$(readlink /nix/var/nix/profiles/system | grep -oE '[0-9]+' | tail -1)"
-            notify "vmtest booted OK on generation $generation"
+            notify "${me} booted OK on generation $generation"
           '';
         });
       };

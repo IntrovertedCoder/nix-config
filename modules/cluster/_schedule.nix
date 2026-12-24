@@ -1,5 +1,5 @@
 # The cluster's weekly times, all taken from vmtest's weekly update
-# (modules/fleet/vmtest-orchestrator.nix, Monday 03:00 at the moment):
+# (its successor's, the cache VM's, is the same: modules/fleet/vmtest-orchestrator.nix, Monday 03:00 at the moment):
 #
 #   an hour before       the UniFi controller's backup (unifi.nix)
 #   half an hour before  the nodes copy those backups, daily (unifi.nix)
