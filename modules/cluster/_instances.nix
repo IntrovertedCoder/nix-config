@@ -7,7 +7,7 @@
 #
 #   <name> = {                       # the Incus instance's name
 #     system  = "<x>";               # its system: nixosConfigurations.<x>
-#     type    = "virtual-machine";   # picks the birth image (only VMs so far)
+#     type    = "virtual-machine";   # or "container"; picks the birth image
 #     update  = "auto";              # "auto": the weekly update installs its
 #                                    # new system and restarts it once (boot,
 #                                    # never switch); "manual": left alone
@@ -47,6 +47,7 @@
 #     lanV4Ports = [ 32400 ];        # optional: TCP ports Trusted may reach over
 #                                    # IPv4 too (router.nix). Services are
 #                                    # IPv6-only otherwise
+#     acmeStaging = true;            # Traefik only: test certificates
 #
 # The OpenTofu side (its devices, limits, volumes) stays in opentofu/: *.tf
 # there is for every cluster, opentofu/<cluster>/*.tf for that one only.
@@ -105,6 +106,38 @@ in {
     memory = "4GiB";
     disk = "40GiB";      # transcoding's scratch space is on it
     volumes.state = { pool = "remote"; size = "60GiB"; path = "/state"; };
+  };
+
+  # The web names and their certificates (_sites.nix).
+  traefik = {
+    system = "traefik";
+    type = "virtual-machine";
+    update = "auto";
+    build = "cache";
+    checks = {
+      "Traefik" = "http://${svc 23}:8080/ping";
+      "HTTPS" = "${svc 23}:443";
+    };
+    net = true;   # Let's Encrypt, Cloudflare, Tailscale
+    host = 23;
+    cpu = 2;
+    memory = "1GiB";
+    disk = "8GiB";
+    volumes.state = { pool = "remote"; size = "1GiB"; path = "/state"; };
+  };
+
+  # The login page in front of them.
+  authelia = {
+    system = "authelia";
+    type = "container";
+    update = "auto";
+    build = "cache";
+    checks."Authelia" = "http://${svc 24}:9091/api/health";
+    host = 24;
+    cpu = 1;
+    memory = "512MiB";
+    disk = "4GiB";
+    volumes.state = { pool = "remote"; size = "1GiB"; path = "/state"; };
   };
 
   # The UniFi controller: UniFi OS Server (unifi-os.nix, opentofu/unifi-os.tf).

@@ -21,6 +21,8 @@ let
 
   vmtest = recipient "vmtest";
   cache = recipient "cache";   # the cluster's cache VM, vmtest's successor
+  traefik = recipient "traefik";
+  authelia = recipient "authelia";
   shot = recipient "shot";
 
   # Each cluster's nodes (modules/cluster/_clusters.nix). What a node needs to
@@ -36,8 +38,14 @@ in
   # shot too (it used to be vmtest only), so a rekey can run from a workstation.
   "secrets/healthchecks-ping-url.age".publicKeys = [ shot vmtest cache ];
   # Cloudflare API token: DNS of trotnic.xyz and arinshot.xyz, nothing else.
-  # For the certificates; the Traefik VM joins the list when it exists.
-  "secrets/cloudflare-dns.age".publicKeys = [ shot ];
+  # For the certificates (modules/services/traefik.nix).
+  "secrets/cloudflare-dns.age".publicKeys = [ shot traefik ];
+  # Who may log in to the web apps (nix run .#authelia-user), and the keys
+  # Authelia protects its database and its links with. Lose the storage one
+  # and every code app has to be added again.
+  "secrets/authelia-users.age".publicKeys = [ shot authelia ];
+  "secrets/authelia-storage.age".publicKeys = [ shot authelia ];
+  "secrets/authelia-jwt.age".publicKeys = [ shot authelia ];
   "secrets/cluster-healthchecks-ping-key.age".publicKeys = [ shot ] ++ clusterKeys;
 
   # Tailscale OAuth client secret (auth keys: write, tag:cluster only) -- lets
@@ -66,7 +74,7 @@ in
 # state volume. Only yours to open: a node has no use for it.
 // builtins.listToAttrs (map (name: {
   name = "secrets/agekeys/${name}.age"; value.publicKeys = [ shot ];
-}) [ "cache" ])
+}) [ "cache" "traefik" "authelia" ])
 # Each cluster node's SSH host private key and age identity, shipped by the
 # cluster-testlab app at install. Every node can decrypt the keys of every node
 # in its cluster, so any working node can rebuild a broken one.

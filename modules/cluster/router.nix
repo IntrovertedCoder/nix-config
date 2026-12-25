@@ -45,8 +45,9 @@
   #   the same from every router (_lan.nix).
   #
   # Forwarding: every segment out to the internet over IPv4 (NAT); between
-  # segments over IPv4 only Trusted -> Infra (managing the gear); locally over
-  # IPv6, Trusted may reach anything, nothing else starts connections.
+  # segments over IPv4 only Trusted -> Infra (managing the gear) and Traefik ->
+  # the infra hosts it serves (_sites.nix), by port; locally over IPv6, Trusted
+  # may reach anything, nothing else starts connections.
   # Infra DHCP answers UniFi gear only (vendor class "ubnt" or "Ubiquiti ...").
   #
   # Get a shell on this node's router (as root on the node):  router-ssh
@@ -63,6 +64,8 @@
 
     lan = import ./_lan.nix;
     inherit (lan) segments ula;
+    instances = import ./_instances.nix;
+    sites = import ./_sites.nix;
     clientSegs = lib.filterAttrs (_: s: s.dhcp) segments;
     v6Segs = lib.filterAttrs (_: s: s.v6 != null) segments;
     raSegs = lib.filterAttrs (_: s: s.dhcp && s.v6 != null) segments;   # clients that get IPv6
@@ -380,6 +383,18 @@
           upstreams.groups.default = [ "127.0.0.1:5335" ];
           bootstrapDns = [{ upstream = "127.0.0.1:5335"; }];
           connectIPVersion = "v4";       # the router's IPv6 is local only: fetch lists over v4
+          # The web names (_sites.nix) are Traefik's address on the services
+          # network. Devices on the tailnet can't reach that, and get its
+          # Tailscale one: they ask through a node, so from its Trusted
+          # address. A minute, so a laptop leaving home soon asks again.
+          customDNS = {
+            customTTL = "1m";
+            mapping = lib.mapAttrs (_: _: "${lan.services.v6}::${toString instances.traefik.host}") sites;
+          } // lib.optionalAttrs (settings.traefikTailnet != null) {
+            clientMapping = lib.listToAttrs (map (h: lib.nameValuePair
+              "${segments.trusted.v4}.${toString h.lanId}"
+              (lib.mapAttrs (_: _: settings.traefikTailnet) sites)) (lib.attrValues hosts));
+          };
           queryLog.type = "none";        # not every client's lookups in the journal
           blocking = {
             denylists.ads = [ "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts" ];
@@ -471,10 +486,14 @@
             # (_instances.nix, lanV4Ports).
             ${lib.concatStringsSep "\n            " (lib.mapAttrsToList (_: i:
               ''iifname "trusted" ip daddr ${lan.services.v4}.${toString i.host} tcp dport { ${lib.concatMapStringsSep ", " toString i.lanV4Ports} } accept'')
-              (lib.filterAttrs (_: i: i ? lanV4Ports) (import ./_instances.nix)))}
+              (lib.filterAttrs (_: i: i ? lanV4Ports) instances))}
             # Network gear has no IPv6: Trusted manages it (and the UniFi
             # controller) over IPv4.
             ${lib.optionalString (segments ? infra) ''iifname "trusted" oifname "infra" meta nfproto ipv4 accept''}
+            # Traefik reaches the pages it serves from there, nothing more.
+            ${lib.concatStringsSep "\n            " (lib.mapAttrsToList (_: s:
+              ''iifname "transit" ip saddr ${lan.services.v4}.${toString instances.traefik.host} ip daddr ${segments.infra.v4}.${toString s.infra} tcp dport ${toString s.port} accept'')
+              (lib.filterAttrs (_: s: s ? infra) sites))}
           }
 
           chain postrouting {

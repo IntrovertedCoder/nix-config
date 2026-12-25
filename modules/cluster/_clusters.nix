@@ -22,6 +22,9 @@
 #                 (_lan.nix tailnetDns). The same address in every cluster,
 #                 so only one may: Tailscale would take the other for its
 #                 stand-in.
+#   traefikTailnet  Traefik's own Tailscale address, once it has joined
+#                 (modules/services/tailnet.nix): what the routers' DNS gives
+#                 devices on the tailnet for the web names. null until then
 #   meshKey       the SSH key its nodes use between themselves (tools.nix):
 #                 one per cluster, so a lab node can't get into a real one
 #
@@ -52,6 +55,7 @@ let
       label = "elements";
       wanMac = "02:74:af:00:00:01";
       tailnetRoute = true;
+      traefikTailnet = null;
       meshKey = { pub = ./cluster-mesh.pub; secret = ../../secrets/cluster-ssh-key.age; };
     };
 
@@ -64,6 +68,7 @@ let
       label = "elements";
       wanMac = "02:74:af:00:00:02";
       tailnetRoute = true;
+      traefikTailnet = null;
       meshKey = { pub = ./cluster-mesh-elements.pub; secret = ../../secrets/cluster-ssh-key-elements.age; };
     };
   };
