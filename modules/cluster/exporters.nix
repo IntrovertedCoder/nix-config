@@ -31,6 +31,8 @@
       unitConfig.StartLimitIntervalSec = 0;
       script = /* bash */ ''
         timeout 60 ceph mgr module enable prometheus
+        # Each disk's speed and delays too; left out unless asked for.
+        timeout 60 ceph config set mgr mgr/prometheus/exclude_perf_counters false
         # Per node. No certificate asked: the firewall decides who may read.
         timeout 60 incus config set core.metrics_authentication=false core.metrics_address='[::]:${toString ports.incus}' </dev/null
       '';

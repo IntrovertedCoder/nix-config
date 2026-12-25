@@ -49,7 +49,9 @@
     disk = ''{fstype!~"tmpfs|ramfs|squashfs|overlay|virtiofs|fuse.*"}'';
     rules = [
       # ---- is it there
-      (alert "Not answering" ''up{role=~"node|router|service"} == 0'' "10m" "critical"
+      # Not Ceph's managers: the two standing by never answer (missing
+      # numbers have their own rule below).
+      (alert "Not answering" ''up{job!="ceph"} == 0'' "10m" "critical"
         "{{ $labels.instance }} doesn't answer ({{ $labels.job }})")
       (alert "Service failed" ''node_systemd_unit_state{state="failed"} == 1'' "15m" "warning"
         "{{ $labels.name }} has failed on {{ $labels.instance }}")
@@ -59,7 +61,7 @@
       # ---- space, memory, heat, time
       (alert "Disk nearly full" ''node_filesystem_avail_bytes${disk} / node_filesystem_size_bytes${disk} < 0.10'' "15m" "critical"
         "{{ $labels.mountpoint }} on {{ $labels.instance }} has {{ $value | humanizePercentage }} left")
-      (alert "Disk filling up" ''node_filesystem_avail_bytes${disk} / node_filesystem_size_bytes${disk} < 0.40 and predict_linear(node_filesystem_avail_bytes${disk}[12h], 3 * 86400) < 0'' "2h" "warning"
+      (alert "Disk filling up" ''node_filesystem_avail_bytes${disk} / node_filesystem_size_bytes${disk} < 0.40 and predict_linear(node_filesystem_avail_bytes${disk}[12h], 3 * 86400) < 0 and count_over_time(node_filesystem_avail_bytes${disk}[12h]) > 1200'' "2h" "warning"
         "{{ $labels.mountpoint }} on {{ $labels.instance }} is full within 3 days at this pace")
       (alert "Out of memory" ''node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.05'' "15m" "warning"
         "{{ $labels.instance }} has {{ $value | humanizePercentage }} of its memory left")
@@ -73,7 +75,9 @@
       (alert "Ceph is broken" ''ceph_health_status == 2'' "5m" "critical" "Ceph says HEALTH_ERR: cluster debug")
       # What it is about, by name; not the reboots of a weekly update.
       (alert "Ceph warning" ''ceph_health_detail == 1'' "30m" "warning" "Ceph: {{ $labels.name }}")
-      (alert "Ceph filling up" ''predict_linear(ceph_cluster_total_used_bytes[1d], 14 * 86400) > 0.85 * ceph_cluster_total_bytes'' "6h" "warning"
+      # (Both of these only judge once they have nearly their whole window:
+      # minutes of numbers predict anything.)
+      (alert "Ceph filling up" ''predict_linear(ceph_cluster_total_used_bytes[3d], 14 * 86400) > 0.85 * ceph_cluster_total_bytes and count_over_time(ceph_cluster_total_used_bytes[3d]) > 7200'' "6h" "warning"
         "Ceph is 85% full within two weeks at this pace")
       (alert "Ceph's numbers are missing" ''absent(ceph_health_status)'' "15m" "warning" "No manager gives Ceph's numbers")
 
