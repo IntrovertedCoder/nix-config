@@ -12,7 +12,7 @@
     services.openssh.ports = [ 22 ];
     users.users.root.openssh.authorizedKeys.keys = [
       ''from="${trusted.v4}.0/${toString trusted.plen},${trusted.v6}::/64" ${
-        lib.removeSuffix "\n" (builtins.readFile ../programs/services/authorized-keys/shot-pq.pub)}''
+        lib.removeSuffix "\n" (builtins.readFile ../programs/services/authorized-keys/alaptop.pub)}''
     ];
     # node.nix opens every sshd port to the tailnet; the setup one stays shut.
     var.nftFirewall.interfaces.tailscale0.allowedTCPPorts = lib.mkForce [ 20530 ];

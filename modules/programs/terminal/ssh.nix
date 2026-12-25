@@ -1,8 +1,8 @@
 { self, inputs, ... }: {
   flake.nixosModules.ssh = { pkgs, lib, ...}: let
-    # Your machines' sshd (sshd.nix): port 20530, user shot. The
-    # post-quantum key first, ~/.ssh/nixos for what doesn't take it yet
-    # (rescue ISOs built before 2026-12, services on the current cluster).
+    # Your machines' sshd (sshd.nix): port 20530, user shot. This
+    # machine's own post-quantum key first, then ~/.ssh/nixos, whatever it had
+    # before that: for what doesn't take the new one yet.
     #
     # Their host keys are pinned below, and ssh is told to use the
     # post-quantum one (ML-DSA-44 + Ed25519; the default order puts it

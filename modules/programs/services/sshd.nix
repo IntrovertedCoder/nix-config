@@ -6,15 +6,17 @@
     tailnet = [ "100.64.0.0/10" "fd7a:115c:a1e0::/48" ];
     # ...plus, for these files:
     alsoFrom = {
-      # Your computers' ~/.ssh/nixos-pq. Beyond the tailnet, for when that is
-      # down and for working on the cluster.
-      "shot-pq.pub" = [
-        "10.123.0.0/16"                           # home LAN
-        "10.1.0.0/21" "fd9a:7af:74af:1::/64"      # cluster Trusted segment
-        "fd9a:7af:74af:ff::/64"                   # cluster mesh (`ssh -J` through a node, rescue installers)
-        "fe80::/10"                               # link-local (break-glass to a node, the router VM)
-      ];
+      "alaptop.pub" = home;
+      "antimony.pub" = home;
     };
+    # Your computers' own ~/.ssh/nixos-pq. Beyond the tailnet, for when that is
+    # down and for working on the cluster.
+    home = [
+      "10.123.0.0/16"                           # home LAN
+      "10.1.0.0/21" "fd9a:7af:74af:1::/64"      # cluster Trusted segment
+      "fd9a:7af:74af:ff::/64"                   # cluster mesh (`ssh -J` through a node, rescue installers)
+      "fe80::/10"                               # link-local (break-glass to a node, the router VM)
+    ];
   in {
     preservation.preserveAt."/persistent" = {
       files = [
