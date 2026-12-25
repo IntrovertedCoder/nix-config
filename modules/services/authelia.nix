@@ -40,6 +40,7 @@
         default_2fa_method = "totp";
         log = { level = "info"; format = "text"; };
         server.address = "tcp://:9091/";
+        telemetry.metrics = { enabled = true; address = "tcp://:${toString config.var.instance.metrics.authelia}"; };
         authentication_backend = {
           file.path = config.age.secrets.authelia-users.path;
           # The file is a secret in the repo, not something it can change.

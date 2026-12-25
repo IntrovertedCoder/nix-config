@@ -16,6 +16,7 @@ in {
       self.nixosModules.clusterHealth
       self.nixosModules.clusterHealthchecks
       self.nixosModules.clusterRouter
+      self.nixosModules.clusterExporters
       self.nixosModules.clusterOvn
       self.nixosModules.clusterUnifi
       self.nixosModules.clusterUpdate

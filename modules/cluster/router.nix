@@ -66,6 +66,11 @@
     inherit (lan) segments ula;
     instances = import ./_instances.nix;
     sites = import ./_sites.nix;
+    metrics = import ./_metrics.nix;
+    monitoring = "${lan.services.v6}::${toString instances.monitoring.host}";
+    portSet = set: lib.concatMapStringsSep ", " toString (lib.attrValues set);
+    # This router's own numbers, for the monitoring instance (_metrics.nix).
+    allowMetrics = ''iifname "transit" ip6 saddr ${monitoring} tcp dport { ${portSet metrics.router} } accept'';
     clientSegs = lib.filterAttrs (_: s: s.dhcp) segments;
     v6Segs = lib.filterAttrs (_: s: s.v6 != null) segments;
     raSegs = lib.filterAttrs (_: s: s.dhcp && s.v6 != null) segments;   # clients that get IPv6
@@ -370,7 +375,9 @@
       services.unbound = {
         enable = true;
         resolveLocalQueries = false;     # the router itself asks Blocky (below)
+        localControlSocketPath = "/run/unbound/unbound.ctl";   # for its exporter
         settings.server = {
+          extended-statistics = true;
           interface = [ "127.0.0.1" ];
           port = 5335;
           access-control = [ "127.0.0.0/8 allow" ];
@@ -380,6 +387,8 @@
         enable = true;
         settings = {
           ports.dns = 53;                # every address; the firewall decides who asks
+          ports.http = metrics.router.blocky;
+          prometheus.enable = true;
           upstreams.groups.default = [ "127.0.0.1:5335" ];
           bootstrapDns = [{ upstream = "127.0.0.1:5335"; }];
           connectIPVersion = "v4";       # the router's IPv6 is local only: fetch lists over v4
@@ -422,14 +431,25 @@
         mgmt = { allowedTCPPorts = [ 22 ]; allowPing = true; };
         transit = {
           allowedTCPPorts = [ 53 ]; allowedUDPPorts = [ 53 ]; allowPing = true;
-          extraRules = ''iifname "transit" ip saddr 10.91.0.0/24 ip protocol vrrp accept'';
+          extraRules = ''
+            iifname "transit" ip saddr 10.91.0.0/24 ip protocol vrrp accept
+            ${allowMetrics}
+          '';
         };
       } // lib.mapAttrs (_: _: {
         allowedTCPPorts = [ 53 ]; allowedUDPPorts = [ 53 67 ]; allowPing = true;
       }) clientSegs;
       networking.firewall.extraInputRules = ''
         iifname "transit" ip saddr 10.91.0.0/24 ip protocol vrrp accept
+        ${allowMetrics}
       '';
+      services.prometheus.exporters = {
+        node = { enable = true; port = metrics.router.node; enabledCollectors = [ "systemd" ]; };
+        unbound = {
+          enable = true; port = metrics.router.unbound;
+          unbound = { host = "unix:///run/unbound/unbound.ctl"; ca = null; certificate = null; key = null; };
+        };
+      };
 
       # Tagged frames for VLANs this router doesn't serve would bypass the VLAN
       # devices and reach the untagged macvlan (and Kea on it): drop them as
@@ -494,6 +514,10 @@
             ${lib.concatStringsSep "\n            " (lib.mapAttrsToList (_: s:
               ''iifname "transit" ip saddr ${lan.services.v4}.${toString instances.traefik.host} ip daddr ${segments.infra.v4}.${toString s.infra} tcp dport ${toString s.port} accept'')
               (lib.filterAttrs (_: s: s ? infra) sites))}
+            # Monitoring reads the nodes' numbers.
+            iifname "transit" oifname "trusted" ip6 saddr ${monitoring} ip6 daddr { ${
+              lib.concatMapStringsSep ", " (h: "${segments.trusted.v6}::${toString h.lanId}") (lib.attrValues hosts)
+            } } tcp dport { ${portSet metrics.node} } accept
           }
 
           chain postrouting {

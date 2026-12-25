@@ -1,6 +1,7 @@
 { self, inputs, lib, ... }: let
   table = import ../cluster/_instances.nix;
   lan = import ../cluster/_lan.nix;
+  metrics = import ../cluster/_metrics.nix;
   # The entries on the services network (`host` set); the UniFi console has
   # its own module and address.
   services = lib.filterAttrs (_: i: i ? host) table;
@@ -63,6 +64,13 @@ in {
 
         # No SSH: `incus exec <name> -- ...` from a node, like the console.
         services.openssh.enable = lib.mkForce false;
+
+        # Its numbers, for the monitoring instance only.
+        services.prometheus.exporters.node = { enable = true; port = metrics.instance.node; enabledCollectors = [ "systemd" ]; };
+        networking.firewall.extraInputRules = ''
+          ip6 saddr ${lan.services.v6}::${toString table.monitoring.host} tcp dport { ${
+            lib.concatMapStringsSep ", " toString ([ metrics.instance.node ] ++ lib.attrValues (cfg.metrics or { }))} } accept
+        '';
 
         # Small: no bundled nixpkgs (the console ran out of inodes on it,
         # unifi-os.nix), no manuals.

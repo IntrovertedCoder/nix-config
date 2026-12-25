@@ -23,6 +23,7 @@ let
   cache = recipient "cache";   # the cluster's cache VM, vmtest's successor
   traefik = recipient "traefik";
   authelia = recipient "authelia";
+  monitoring = recipient "monitoring";
   shot = recipient "shot";
 
   # Each cluster's nodes (modules/cluster/_clusters.nix). What a node needs to
@@ -34,7 +35,7 @@ let
 in
 {
   "secrets/discord-webhook.age".publicKeys = [ shot vmtest cache ] ++ clusterKeys;
-  "secrets/discord-urgent-webhook.age".publicKeys = [ shot vmtest cache ] ++ clusterKeys;
+  "secrets/discord-urgent-webhook.age".publicKeys = [ shot vmtest cache monitoring ] ++ clusterKeys;
   # shot too (it used to be vmtest only), so a rekey can run from a workstation.
   "secrets/healthchecks-ping-url.age".publicKeys = [ shot vmtest cache ];
   # Cloudflare API token: DNS of trotnic.xyz and arinshot.xyz, nothing else.
@@ -46,7 +47,7 @@ in
   "secrets/authelia-users.age".publicKeys = [ shot authelia ];
   "secrets/authelia-storage.age".publicKeys = [ shot authelia ];
   "secrets/authelia-jwt.age".publicKeys = [ shot authelia ];
-  "secrets/cluster-healthchecks-ping-key.age".publicKeys = [ shot ] ++ clusterKeys;
+  "secrets/cluster-healthchecks-ping-key.age".publicKeys = [ shot monitoring ] ++ clusterKeys;
 
   # Tailscale OAuth client secret (auth keys: write, tag:cluster only) -- lets
   # a freshly installed node join the tailnet on its own. See
@@ -74,7 +75,7 @@ in
 # state volume. Only yours to open: a node has no use for it.
 // builtins.listToAttrs (map (name: {
   name = "secrets/agekeys/${name}.age"; value.publicKeys = [ shot ];
-}) [ "cache" "traefik" "authelia" ])
+}) [ "cache" "traefik" "authelia" "monitoring" ])
 # Each cluster node's SSH host private key and age identity, shipped by the
 # cluster-testlab app at install. Every node can decrypt the keys of every node
 # in its cluster, so any working node can rebuild a broken one.

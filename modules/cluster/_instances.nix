@@ -47,7 +47,11 @@
 #     lanV4Ports = [ 32400 ];        # optional: TCP ports Trusted may reach over
 #                                    # IPv4 too (router.nix). Services are
 #                                    # IPv6-only otherwise
+#     metrics.<job> = 8082;          # optional: its own numbers for Prometheus,
+#                                    # at /metrics, only for monitoring
 #     acmeStaging = true;            # Traefik only: test certificates
+#     cluster = "lab";               # monitoring only: whose nodes it watches
+#                                    # (elements, if left out)
 #
 # The OpenTofu side (its devices, limits, volumes) stays in opentofu/: *.tf
 # there is for every cluster, opentofu/<cluster>/*.tf for that one only.
@@ -123,6 +127,7 @@ in {
     cpu = 2;
     memory = "1GiB";
     disk = "8GiB";
+    metrics.traefik = 8082;
     volumes.state = { pool = "remote"; size = "1GiB"; path = "/state"; };
   };
 
@@ -137,7 +142,23 @@ in {
     cpu = 1;
     memory = "512MiB";
     disk = "4GiB";
+    metrics.authelia = 9959;
     volumes.state = { pool = "remote"; size = "1GiB"; path = "/state"; };
+  };
+
+  # Prometheus, Grafana and Alertmanager.
+  monitoring = {
+    system = "monitoring";
+    type = "container";
+    update = "auto";
+    build = "cache";
+    checks."Grafana" = "http://${svc 25}:3000/api/health";
+    net = true;   # Discord, healthchecks.io
+    host = 25;
+    cpu = 2;
+    memory = "2GiB";
+    disk = "8GiB";
+    volumes.state = { pool = "remote"; size = "40GiB"; path = "/state"; };
   };
 
   # The UniFi controller: UniFi OS Server (unifi-os.nix, opentofu/unifi-os.tf).

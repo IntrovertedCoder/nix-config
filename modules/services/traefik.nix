@@ -47,8 +47,10 @@
             http.aliasHeadersStrategy = "delete";
           };
           health.address = ":8080";
+          metrics.address = ":${toString config.var.instance.metrics.traefik}";
         };
         ping.entryPoint = "health";
+        metrics.prometheus = { entryPoint = "metrics"; addRoutersLabels = true; };
         certificatesResolvers.letsencrypt.acme = {
           storage = "/state/traefik/acme${lib.optionalString staging "-staging"}.json";
           caServer = "https://acme-${lib.optionalString staging "staging-"}v02.api.letsencrypt.org/directory";

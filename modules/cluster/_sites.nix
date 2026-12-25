@@ -19,4 +19,6 @@
 {
   "auth.trotnic.xyz" = { instance = "authelia"; port = 9091; login = "none"; };
   "unifi.trotnic.xyz" = { infra = 10; port = 11443; https = true; login = "two_factor"; };
+  "grafana.trotnic.xyz" = { instance = "monitoring"; port = 3000; login = "two_factor"; };
+  "alerts.trotnic.xyz" = { instance = "monitoring"; port = 9093; login = "two_factor"; };
 }
