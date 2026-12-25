@@ -160,7 +160,9 @@
           routes = [{
             matchers = [ ''alertname="Watchdog"'' ];
             receiver = "healthchecks";
-            group_wait = "0s"; group_interval = "5m"; repeat_interval = "5m";
+            # Every 5 minutes. The repeat has to be the shorter one, or every
+            # other ping is skipped as too soon.
+            group_wait = "0s"; group_interval = "5m"; repeat_interval = "4m";
           }];
         };
         # A machine that's gone: not also each thing on it.
