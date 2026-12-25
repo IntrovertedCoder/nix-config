@@ -35,6 +35,9 @@ in
   "secrets/discord-urgent-webhook.age".publicKeys = [ shot vmtest cache ] ++ clusterKeys;
   # shot too (it used to be vmtest only), so a rekey can run from a workstation.
   "secrets/healthchecks-ping-url.age".publicKeys = [ shot vmtest cache ];
+  # Cloudflare API token: DNS of trotnic.xyz and arinshot.xyz, nothing else.
+  # For the certificates; the Traefik VM joins the list when it exists.
+  "secrets/cloudflare-dns.age".publicKeys = [ shot ];
   "secrets/cluster-healthchecks-ping-key.age".publicKeys = [ shot ] ++ clusterKeys;
 
   # Tailscale OAuth client secret (auth keys: write, tag:cluster only) -- lets
