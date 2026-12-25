@@ -78,6 +78,9 @@ in {
         age.identityPaths = lib.mkForce [ "/state/age/identity" ];
       }
 
+      # Its own DNS (above), not a copy of the node's.
+      (lib.mkIf (!vm) { networking.useHostResolvConf = false; })
+
       # A VM formats and mounts its volumes itself; a container gets them
       # mounted by Incus at the same paths (services.tf).
       (lib.mkIf vm {
