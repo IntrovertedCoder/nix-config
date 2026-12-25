@@ -43,26 +43,24 @@ let
     (builtins.filter (i: !(builtins.elem c (instances.${i}.clusters or [ "elements" ]))) (builtins.attrNames instances));
 
   settings = {
-    # Three nested VMs on osmium's Proxmox, for trying things. It stands in
-    # for the real cluster until that is live; then it's off unless
-    # wanted, and gives up the label and the tailnet route: alwaysOn = false;
-    # label = "lab"; tailnetRoute = false; (the check below insists on the
-    # last two). It runs only the instances _instances.nix gives it.
+    # Three nested VMs, for trying things; off unless wanted. They were on
+    # osmium's Proxmox and went with it on install day: until they have a new
+    # home this only describes them. It runs only the instances
+    # _instances.nix gives it.
     lab = {
       live = true;
-      alwaysOn = true;
+      alwaysOn = false;
       setupRoot = false;   # its nodes always allow it (test-access.nix)
-      label = "elements";
+      label = "lab";
       wanMac = "02:74:af:00:00:01";
-      tailnetRoute = true;
       traefikTailnet = null;
+      tailnetRoute = false;
       meshKey = { pub = ./cluster-mesh.pub; secret = ../../secrets/cluster-ssh-key.age; };
     };
 
-    # The three MS-01s. Still running Proxmox: live = true only when the
-    # first one is about to be installed.
+    # The three MS-01s: iridium, platinum, osmium.
     elements = {
-      live = false;
+      live = true;
       alwaysOn = true;
       setupRoot = true;
       label = "elements";
