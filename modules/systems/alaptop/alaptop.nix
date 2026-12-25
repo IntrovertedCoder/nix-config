@@ -70,6 +70,11 @@ in {
       pkgs.vim
     ];
 
+    # TEMPORARY, for the cluster's install days (2026-12-28 to 2027-01-05):
+    # the phone opens pages through alaptop that aren't on Tailscale (UniFi
+    # console, AMT). Only out from alaptop (-L), no listening for others.
+    services.openssh.settings.AllowTcpForwarding = pkgs.lib.mkForce "local";
+
     networking.firewall.enable = true;
 
     var.firewall.untrustedInterfaces = {

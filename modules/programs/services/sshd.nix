@@ -31,6 +31,9 @@
         "fd9a:7af:74af:ff::/64"                   # cluster mesh
         "fe80::/10"                               # link-local
       ]}" ${lib.removeSuffix "\n" (builtins.readFile ./shot-pq.pub)}''
+      # The phone's own key, only over Tailscale. Lost phone: remove this line
+      # and the phone from the tailnet.
+      ''from="100.64.0.0/10,fd7a:115c:a1e0::/48" ${lib.removeSuffix "\n" (builtins.readFile ./phone-pq.pub)}''
     ];
 
     services.openssh = {
