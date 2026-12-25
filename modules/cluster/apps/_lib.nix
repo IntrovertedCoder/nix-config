@@ -53,7 +53,7 @@
     echo "cluster: $CLUSTER" >&2
 
     # The nodes and their rescue installers accept it (the test ISOs since
-    # 2026-12-22; ~/.ssh/nixos still works on both).
+    # 2026-12-22).
     KEY=''${KEY:-$HOME/.ssh/nixos-pq}
 
     name() { echo "''${1%%=*}"; }

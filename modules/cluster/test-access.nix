@@ -1,6 +1,6 @@
 { lib, ... }: {
   # Test nodes only: root login, so Claude Code can manage the lab unattended
-  # (deploys, reinstalls, drills) with ~/.ssh/nixos or ~/.ssh/nixos-pq.
+  # (deploys, reinstalls, drills) with ~/.ssh/nixos-pq.
   # Imported only for hosts with `test = true` in _hosts.nix (hosts.nix). The
   # real nodes have setup-access.nix instead, and only during setup.
   flake.nixosModules.clusterTestAccess = { config, lib, ... }: {
