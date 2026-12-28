@@ -238,11 +238,16 @@
         # that makes it Offline and healing is on; fails otherwise, or when
         # no peer's Incus answers (then nobody can heal either).
         silent_for() {
-          local p m seen
+          local p m seen healing
           for p in $peers; do
-            m=$(peer_api "$p" "cluster/members/$me") || continue
+            m=$(peer_api "$p" "/cluster/members/$me") || continue
             [ "$(jq -r .metadata.status <<<"$m")" = Offline ] || return 1
-            [ "$(peer_api "$p" "" | jq -r '.metadata.config["cluster.healing_threshold"] // "0"')" != 0 ] || return 1
+            # No answer isn't "on": this used to ask for /1.0/, a 404 that
+            # passed for armed, and fenced every planned reboot (2026-12-28:
+            # it killed authelia mid-start, which Incus then left in Error).
+            healing=$(peer_api "$p" "" | jq -r '.metadata.config["cluster.healing_threshold"] // "0"')
+            [ -n "$healing" ] || continue
+            [ "$healing" != 0 ] || return 1
             # "No heartbeat for 25s (2026-12-22 05:05:01 +0000)"
             seen=$(jq -r .metadata.message <<<"$m" | sed -n 's/.*(\(.*\)).*/\1/p')
             seen=$(date -d "$seen" +%s) || return 1
@@ -251,9 +256,9 @@
           done
           return 1
         }
-        peer_api() {  # the certificate is what lets us in; the mesh is trusted
+        peer_api() {  # <peer> </path under /1.0, or "">; the certificate is what lets us in; the mesh is trusted
           curl -skf --max-time 4 --cert /var/lib/incus/server.crt --key /var/lib/incus/server.key \
-            "https://[$1]:8443/1.0/$2"
+            "https://[$1]:8443/1.0$2"
         }
 
         instances_here() {
