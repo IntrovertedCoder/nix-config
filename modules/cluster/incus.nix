@@ -289,7 +289,10 @@
 
         fence() {  # fence <why>
           echo "$1: fencing"
-          touch "$fenced"; : > "$pending"; rm -f "$moved"
+          # Added to, never emptied: a second fence right after the first
+          # must not forget what hasn't started again yet, nor that healing
+          # moved something (2026-12-28: authelia, never retried).
+          touch "$fenced" "$pending"; error_kicked=""
           systemctl stop incus-autostart-recover.service || true
           # 1. Off the network. Containers: every link inside their
           # namespace (covers veth and macvlan NICs alike), found through
@@ -322,6 +325,7 @@
           done
           pkill -9 -f '^\[lxc monitor\]' || true
           pkill -9 --cgroup /system.slice/incus.service qemu-system || true
+          sort -u -o "$pending" "$pending"
           echo "fenced: $(tr '\n' ' ' < "$pending")"
         }
 
@@ -338,6 +342,16 @@
               Running) echo "$n is running again" ;;
               moved) echo "$n was moved to another node by healing"; touch "$moved" ;;
               "") echo "$n no longer exists" ;;
+              Error)
+                # Killed while starting, Incus can go on believing it runs:
+                # every start says "already running", a forced stop hangs.
+                # A new daemon looks again (the other instances don't notice).
+                if [ -z "$error_kicked" ] && [ $(( $(date +%s) - back_since )) -ge 30 ]; then
+                  echo "$n is still in Error: restarting this node's Incus, once"
+                  error_kicked=1; kick_daemon
+                  return 0   # nothing dropped: the next round looks at all of them
+                fi
+                echo "starting $n again"; timeout 120 incus start "$n" </dev/null || true; left="$left $n" ;;
               *) echo "starting $n again"; timeout 120 incus start "$n" </dev/null || true; left="$left $n" ;;
             esac
           done
@@ -352,6 +366,7 @@
         fi
         last_ok=$(date +%s); back_since=$last_ok; stale_seen=0
         hung_since="" kicked=0   # when the daemon stopped answering; when it was last killed
+        error_kicked=""   # Incus was restarted for an instance in Error, since the last fence
         while true; do
           if reach; then
             last_ok=$(date +%s)
