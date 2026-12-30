@@ -27,6 +27,9 @@
         "virtio_pci" "virtio_scsi" "virtio_blk" "virtio_net"       # test VMs
       ];
       boot.kernelModules = [ "kvm-intel" ];
+      # The MS-01's Bluetooth: its firmware isn't installed, so the driver retried
+      # about 4 times a second and flooded the journal (found on install day).
+      boot.blacklistedKernelModules = [ "btusb" ];
       # Intel's CPU fixes, loaded at boot; a VM's are its host's business.
       hardware.cpu.intel.updateMicrocode = !host.test;
       # Ceph 20.2's aes256k auth cipher needs kernel >= 7.0 for the in-kernel
