@@ -15,7 +15,8 @@
         # 1. keyrings + a monmap with all three mons, mon filesystems on each node
         # 2. a mgr on each node
         # 3. every disk in host.osdDisks becomes a BlueStore OSD (WIPES those disks)
-        # 4. pools: vms 3x, media 2x (min_size 1), important 3x
+        # 4. pools: vms, media and important 3x, and media-data (erasure-coded 4+2:
+        #    what is in the media volumes; media has only their index)
         #
         # Same manual-deployment steps as nixpkgs' ceph-multi-node-bluestore test.
         # Refuses to run if any node already has a mon -- wipe/reinstall first.
@@ -143,8 +144,9 @@
           rbd pool init "$1"
         }
         pool vms 3 2
-        pool media 2 1        # replaceable; keeps serving (and writing) with a host down
+        pool media 3 2        # only the index of what is in media-data
         pool important 3 2
+        ${import ../_media-pool.nix { pool = "media-data"; }}
         timeout 300 bash -c 'until ceph health | grep -q HEALTH_OK; do sleep 5; done' || true
         ceph -s
         ceph osd tree

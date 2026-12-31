@@ -17,10 +17,12 @@
     # a failure. Each node holds one copy of everything in a 3-copy pool, so:
     #   - one of its disks fails: Ceph copies that disk's data onto the
     #     node's other disk(s). With two equal disks, the node has to stay
-    #     under half of Ceph's warning level (85%) to take that.
+    #     under half of Ceph's warning level (85%) to take that. Except the
+    #     erasure-coded parts (media-data): both disks have one of each
+    #     already, so they wait for a new disk.
     #   - another node fails: the 3-copy pools have nowhere to go (they run
-    #     on two copies until it's back), but a pool with fewer copies than
-    #     nodes (media, 2) gets the lost copies re-made on the other nodes.
+    #     on two copies until it's back), nor has media-data; a pool with
+    #     fewer copies than nodes gets the lost ones re-made on the others.
     # A disk past Ceph's own warning level is FAIL (recovery stops at 90%,
     # every write at 95%); a failure that would push one past it is WARN.
     # In: $me (this node's CRUSH host), then on stdin `ceph osd df tree`,
@@ -36,6 +38,8 @@
       | ($tree.nodes | map(select(.type == "osd")) | INDEX(.id)) as $osds
       | ([$hosts[] | .name as $n | .children[] | {key: tostring, value: $n}] | from_entries) as $hostOf
       | ($dump.pools | map({key: (.pool | tostring), value: .pool_name}) | from_entries) as $poolName
+      # erasure-coded pools: into how many parts the data is cut (parity not counted)
+      | ($dump.pools | map(select(.type == 3) | {key: (.pool | tostring), value: ($dump.erasure_code_profiles[.erasure_code_profile].k | tonumber)}) | from_entries) as $ecK
       | ($hosts | map(select(.name == $me)) | first) as $h
       | if $h == null then "say\tnone of this node's disks are in Ceph (no OSDs yet, or all out)"
         else
@@ -47,12 +51,13 @@
                 (select($u >= $near) | "FAIL\tCeph disk \(.name) is \($u | pc)% full (recovery stops at \($dump.backfillfull_ratio | pc)%, every write at \($dump.full_ratio | pc)%) -- free space or add disks")),
             "say\tthis node: \($h.kb_used | gib) of \($h.kb | gib) GiB (\($now | pc)%); the cluster: \($tree.summary.total_kb_used | gib) of \($tree.summary.total_kb | gib) GiB (\($tree.summary.total_kb_used / $tree.summary.total_kb | pc)%); \($limits)",
             (if ($mine | length) > 1 then
-               ($h.kb - ($mine | map(.kb) | max)) as $left
-               | ($h.kb_used / $left) as $after
-               | ($near * $left / $h.kb * 100 | floor) as $keep
+               ([$pgs.pg_stats[] | .pgid as $id | .up as $up | $ecK[$id | split(".")[0]] as $k
+                 | select($k != null and all($mine[].id; . as $i | any($up[]; . == $i)))
+                 | .stat_sum.num_bytes / 1024 / $k] | add // 0) as $stay
+               | ($mine | map(($h.kb_used - $stay) / ($h.kb - .kb)) | max) as $after
                | (if ($mine | length) == 2 then "the other" else "the others" end) as $rest
-               | "say\tif one of its disks failed: \($rest) \($after | fill) (a disk failure fits while the node stays under \($keep)%)",
-                 (select($after >= $near) | "WARN\tif one of this node's Ceph disks failed, its data would leave \($rest) \($after | fill) (Ceph warns at \($near | pc)%) -- keep the node under \($keep)% (now \($now | pc)%): free space or add disks")
+               | "say\tif one of its disks failed: \($rest) \($after | fill)\(if $stay > 0 then " (its \($stay | gib) GiB of erasure-coded parts would wait for a new disk)" else "" end)",
+                 (select($after >= $near) | "WARN\tif one of this node's Ceph disks failed, its data would leave \($rest) \($after | fill) (Ceph warns at \($near | pc)%) -- free space or add disks")
              else "say\tonly one disk of this node is in: if it failed, nothing would move onto another of its disks" end),
             ([$pgs.pg_stats[] | {b: (.stat_sum.num_bytes / 1024), pool: $poolName[.pgid | split(".")[0]],
                                  hosts: ([.up[] | $hostOf[tostring] // empty] | unique)}] as $pg

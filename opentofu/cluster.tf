@@ -61,19 +61,22 @@ resource "incus_storage_pool" "remote" {
   lifecycle { prevent_destroy = true }
 }
 
-# The other two Ceph pools, for volumes only: media (2 copies: films and
-# shows, which can be re-made) and important (3 copies). The same RBD
-# features as remote, for the same reason.
+# The other two Ceph pools, for volumes only: media (films and shows; their
+# data is erasure-coded, 4+2, in the Ceph pool media-data, and `media` itself
+# holds the index, 3 copies: modules/cluster/_media-pool.nix) and important
+# (3 copies). The same RBD features as remote, for the same reason. The data
+# pool counts for volumes made after it was set, not for older ones.
 
 resource "incus_storage_pool" "media" {
   name   = "media"
   driver = "ceph"
   config = {
-    "ceph.cluster_name"  = "ceph"
-    "ceph.osd.pool_name" = "media"
-    "ceph.osd.pg_num"    = "32"
-    "ceph.user.name"     = "admin"
-    "ceph.rbd.features"  = "layering,exclusive-lock,object-map,fast-diff,deep-flatten"
+    "ceph.cluster_name"       = "ceph"
+    "ceph.osd.pool_name"      = "media"
+    "ceph.osd.data_pool_name" = "media-data"
+    "ceph.osd.pg_num"         = "32"
+    "ceph.user.name"          = "admin"
+    "ceph.rbd.features"       = "layering,exclusive-lock,object-map,fast-diff,deep-flatten"
   }
   lifecycle { prevent_destroy = true }
 }

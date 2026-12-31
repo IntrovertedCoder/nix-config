@@ -90,9 +90,9 @@ in {
     disk = "8GiB";
     volumes = {
       state = { pool = "remote"; size = "2GiB"; path = "/state"; };
-      # Two copies of 2 TiB are 4 of the 10.9 TiB there are. Much more, and a
-      # node that lost one of its two disks couldn't fit on the other.
-      media = { pool = "media"; size = "2TiB"; path = "/export/media"; };
+      # Erasure-coded (_media-pool.nix): 4 TiB full of films takes 6 of the
+      # 10.9 TiB there are, and the 3-copy pools share the rest.
+      media = { pool = "media"; size = "4TiB"; path = "/export/media"; };
       important = { pool = "important"; size = "100GiB"; path = "/export/important"; };
     };
   };

@@ -3,7 +3,8 @@
   # volume with ext4 on it, shared over NFSv4 (design doc, Storage access).
   # Nothing else on the cluster or the LAN is a Ceph client.
   #
-  #   /export/media       films, shows, music: 2 copies, can be re-made
+  #   /export/media       films, shows, music: erasure-coded, any two disks or
+  #                       one node may fail; can be re-made
   #   /export/important   documents and the like: 3 copies
   #
   # Who may mount what is the exports list below: your own devices, over

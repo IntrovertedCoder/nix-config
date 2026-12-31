@@ -278,6 +278,14 @@
             name: remote
             key: source
             value: vms
+          - entity: storage-pool
+            name: media
+            key: source
+            value: media
+          - entity: storage-pool
+            name: important
+            key: source
+            value: important
         $transit_member
         EOF
         wait_for 120 "$target ONLINE in Incus" "$CTRL" \
