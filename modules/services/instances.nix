@@ -31,7 +31,7 @@ in {
     imports = [
       "${modulesPath}/virtualisation/${if vm then "incus-virtual-machine" else "lxc-container"}.nix"
       inputs.agenix.nixosModules.default
-    ];
+    ] ++ lib.optional vm ../cluster/_vm-image.nix;
 
     options.var.instance = lib.mkOption {
       type = lib.types.attrs;

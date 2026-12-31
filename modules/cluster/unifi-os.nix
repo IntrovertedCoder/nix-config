@@ -73,7 +73,7 @@ in {
     homeData = "/var/lib/uosserver/home";
     podman = config.virtualisation.podman.package;
   in {
-    imports = [ "${modulesPath}/virtualisation/incus-virtual-machine.nix" ];
+    imports = [ "${modulesPath}/virtualisation/incus-virtual-machine.nix" ./_vm-image.nix ];
 
     # No NixOS channel. The Incus image module bundles one (installer/cd-dvd/
     # channel.nix): a full copy of nixpkgs, ~90k files, in every system
