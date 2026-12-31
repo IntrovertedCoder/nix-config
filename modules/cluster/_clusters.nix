@@ -66,7 +66,7 @@ let
       label = "elements";
       wanMac = "02:74:af:00:00:02";
       tailnetRoute = true;
-      traefikTailnet = null;
+      traefikTailnet = "100.70.139.56";
       meshKey = { pub = ./cluster-mesh-elements.pub; secret = ../../secrets/cluster-ssh-key-elements.age; };
     };
   };
