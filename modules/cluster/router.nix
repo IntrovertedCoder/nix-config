@@ -101,6 +101,9 @@
       '';
     };
 
+    # What an instance may not reach through the WAN: everything private.
+    privateV4 = "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16";
+
     # ------------------------------------------------------------ the router
     routerConfig = { config, lib, pkgs, ... }: let
       # keepalived's transitions. Master: WAN up, start advertising IPv6.
@@ -498,6 +501,12 @@
             type filter hook forward priority filter; policy drop;
             ct state invalid drop
             ct state { established, related } accept
+            # The instances get the internet, not the house network between here
+            # and it (its router's page, whatever else is upstream): they answer
+            # what asks them, and start nothing towards a private address. The
+            # exceptions are further down. (2027-01-01, after the old Plex
+            # server was broken into.)
+            iifname "transit" oifname "wan" ip daddr { ${privateV4} } drop
             # IPv4 internet for everything on the LAN side (routers included).
             meta nfproto ipv4 iifname { ${segNames segments} } oifname "wan" accept
             # Local IPv6: Trusted may start connections to anything local.
