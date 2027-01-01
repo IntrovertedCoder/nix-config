@@ -23,6 +23,8 @@ variable "cluster" {
     lan = object({
       transit   = object({ v4 = string, v6 = string })
       services  = object({ v4 = string, v6 = string })
+      trusted   = string # the Trusted segment, 10.1.0.0/21
+      trusted6  = string # ...and its IPv6 prefix
       ovnUplink = object({ v4 = string, v6 = string, mac = string })
     })
   })

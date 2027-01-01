@@ -19,6 +19,7 @@ variable "services" {
       size = string
       path = string
     })), {})
+    allow = optional(list(object({ from = string, ports = list(number) })), [])
   }))
   default = {}
 }
@@ -56,6 +57,42 @@ resource "incus_storage_volume" "service" {
   lifecycle { prevent_destroy = true }
 }
 
+# Who may open connections to an instance: what the routers let through from
+# the outside (router.nix), and of the other instances only those in `allow`
+# (modules/cluster/apps/tofu.nix works it out from the Nix tables). One that's
+# broken into can't try the others. Answers always come back, and DNS and the
+# gateway are on the outside. Incus enforces it on the NIC, whatever the system
+# inside does; each one's own firewall stays as it is.
+resource "incus_network_acl" "service" {
+  for_each    = var.services
+  name        = "service-${each.key}"
+  description = "Who may open connections to ${each.key}"
+  # Outwards is the routers' business. (Said here and not with the NIC's
+  # security.acls.default.*: changing those replaces the NIC.)
+  egress = [{ action = "allow", state = "enabled" }]
+  ingress = concat([
+    {
+      action      = "allow"
+      source      = join(",", [local.lan.trusted, "${local.lan.transit.v4}.0/24"])
+      description = "Trusted and the routers, IPv4"
+      state       = "enabled"
+    },
+    {
+      action      = "allow"
+      source      = join(",", ["${local.lan.trusted6}::/64", "${local.lan.transit.v6}::/64"])
+      description = "Trusted and the routers, IPv6"
+      state       = "enabled"
+    },
+    ], [for a in each.value.allow : {
+      action           = "allow"
+      source           = "${local.lan.services.v6}::${var.services[a.from].host}/128"
+      protocol         = "tcp"
+      destination_port = join(",", [for p in a.ports : tostring(p)])
+      description      = a.from
+      state            = "enabled"
+  }])
+}
+
 resource "incus_instance" "service" {
   for_each = var.services
   name     = each.key
@@ -87,11 +124,12 @@ resource "incus_instance" "service" {
     name = "eth0"
     type = "nic"
     properties = {
-      name           = "eth0"
-      network        = incus_network.services.name
-      hwaddr         = format("02:74:af:5a:00:%02x", each.value.host)
-      "ipv4.address" = "${local.lan.services.v4}.${each.value.host}"
-      "ipv6.address" = "${local.lan.services.v6}::${each.value.host}"
+      name            = "eth0"
+      network         = incus_network.services.name
+      hwaddr          = format("02:74:af:5a:00:%02x", each.value.host)
+      "ipv4.address"  = "${local.lan.services.v4}.${each.value.host}"
+      "ipv6.address"  = "${local.lan.services.v6}::${each.value.host}"
+      "security.acls" = incus_network_acl.service[each.key].name
     }
   }
 

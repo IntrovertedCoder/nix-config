@@ -44,6 +44,9 @@
 #                                    # pool remote, media or important; `state`
 #                                    # at /state holds its age identity too.
 #                                    # Bigger later is fine, smaller isn't
+#     allowFrom.plex = [ 2049 ];     # optional: TCP ports another instance may open
+#                                    # here. Otherwise only Traefik (_sites.nix) and
+#                                    # monitoring get in from the services network
 #     lanV4Ports = [ 32400 ];        # optional: TCP ports Trusted may reach over
 #                                    # IPv4 too (router.nix). Services are
 #                                    # IPv6-only otherwise
@@ -83,6 +86,7 @@ in {
     update = "auto";
     build = "cache";
     checks."NFS" = "${svc 21}:2049";
+    allowFrom.plex = [ 2049 ];
     net = true;   # Tailscale
     host = 21;
     cpu = 4;

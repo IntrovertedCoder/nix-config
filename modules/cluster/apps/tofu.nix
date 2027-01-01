@@ -201,14 +201,22 @@
             l = import $src/modules/cluster/_lan.nix;
             h = builtins.head (builtins.attrValues hosts);
             # opentofu/services.tf: the instances on the services network
+            sites = import $src/modules/cluster/_sites.nix;
+            metrics = import $src/modules/cluster/_metrics.nix;
+            # Which instance may open which ports of instance n (services.tf):
+            # Traefik its pages, monitoring its numbers, and the entry's allowFrom.
+            allow = n: i: builtins.filter (r: r.ports != [ ] && r.from != n) (
+              [ { from = \"traefik\"; ports = builtins.map (s: s.port) (builtins.filter (s: (s.instance or \"\") == n) (builtins.attrValues sites)); }
+                { from = \"monitoring\"; ports = [ metrics.instance.node ] ++ builtins.attrValues (i.metrics or {}); } ]
+              ++ builtins.map (f: { from = f; ports = i.allowFrom.\''${f}; }) (builtins.attrNames (i.allowFrom or {})));
             services = builtins.listToAttrs (builtins.concatMap (n: let i = c.instances.\''${n}; in
-              if i ? host then [ { name = n; value = { inherit (i) host type cpu memory disk; volumes = i.volumes or {}; }; } ] else [ ])
+              if i ? host then [ { name = n; value = { inherit (i) host type cpu memory disk; volumes = i.volumes or {}; allow = allow n i; }; } ] else [ ])
               (builtins.attrNames c.instances));
           in { inherit services; cluster = {
             members = builtins.mapAttrs (_: h: h.id) hosts;
             transit_vlan = h.vlans.transit;
             ring_mtu = h.ringMtu;
-            lan = { transit = { inherit (l.segments.transit) v4 v6; }; inherit (l) services ovnUplink; };
+            lan = { transit = { inherit (l.segments.transit) v4 v6; }; trusted = l.v4net l.segments.trusted; trusted6 = l.segments.trusted.v6; inherit (l) services ovnUplink; };
           }; }")
         mkdir -p "$dest"
         find "$dest" -maxdepth 1 \( -name '*.tf' -o -name '*.tfvars.json' \) -delete
