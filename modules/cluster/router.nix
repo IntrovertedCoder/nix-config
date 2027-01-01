@@ -532,6 +532,14 @@
           chain postrouting {
             type nat hook postrouting priority srcnat; policy accept;
             oifname "wan" masquerade
+            # The nodes' AMT (10.4.0.<lanId>) keeps the old router's MAC as its
+            # gateway for minutes after a failover, and its answers went there:
+            # so the router asks from its own address, which needs no gateway.
+            # (Seen 2027-01-01. The node the active router is on can't be reached
+            # either way: AMT shares its network port.)
+            ${lib.optionalString (segments ? infra) ''iifname "trusted" oifname "infra" ip daddr { ${
+              lib.concatMapStringsSep ", " (h: "${segments.infra.v4}.${toString h.lanId}") (lib.attrValues hosts)
+            } } tcp dport 16992-16995 snat to ${routerIp host.id "infra"}''}
           }
 
           chain output {
